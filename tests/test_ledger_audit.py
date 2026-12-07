@@ -181,3 +181,39 @@ def test_hardlinked_source_is_available_to_both_snapshot_roles(tmp_path, capsys)
                  "--format", "json"]) == 0
     bridge, = json.loads(capsys.readouterr().out)["variance"]
     assert (bridge["base_total"], bridge["current_total"], bridge["delta"]) == ("10.00", "11.00", "1.00")
+
+
+def test_unmanifested_overlapping_deliveries_cannot_match_invoice(tmp_path, capsys):
+    rows = [aws_row(lid="1", line_item_unblended_cost="10"),
+            aws_row(lid="2", line_item_unblended_cost="20", line_item_resource_id="other")]
+    before = write_csv(tmp_path / "first.csv", AWS_COLS, rows)
+    after = write_csv(tmp_path / "restated.csv", AWS_COLS, rows + [
+        aws_row(lid="3", line_item_unblended_cost="1", line_item_resource_id="additional")])
+    report = tmp_path / "invoice.json"
+    assert main(["reconcile", str(before), str(after), "--invoice-id", "INV-1", "--currency", "USD",
+                 "--total", "61", "-o", str(report)]) == 2
+    assert "CL-ACC-006" in capsys.readouterr().err
+    assert not report.exists()
+
+
+def test_small_overlap_cannot_produce_finalized_match_status(tmp_path, capsys):
+    shared = aws_row(lid="same", line_item_unblended_cost="10")
+    sources = [
+        write_csv(tmp_path / f"{name}.csv", AWS_COLS, [shared] + [
+            aws_row(lid=f"{name}-{i}", line_item_resource_id=f"{name}-{i}", line_item_unblended_cost="5")
+            for i in range(2)])
+        for name in ("first", "second")
+    ]
+    assert main(["reconcile", *map(str, sources), "--invoice-id", "INV-1", "--currency", "USD",
+                 "--total", "40", "--format", "json"]) == 0
+    comparison, = json.loads(capsys.readouterr().out)["reconciliation"]
+    assert (comparison["status"], comparison["period_finality"]) == ("not_conclusive", "finalized")
+    assert any("CL-ACC-006" in note for note in comparison["notes"])
+
+
+def test_repeated_manifest_field_cannot_hide_a_missing_partition(tmp_path, capsys):
+    write_csv(tmp_path / "part.csv", COLS, [charge()])
+    (tmp_path / "manifest.json").write_text(
+        '{"reportKeys":["part.csv","missing.csv"], "reportKeys":["part.csv"]}', encoding="utf-8")
+    assert main(["reconcile", str(tmp_path), "--invoice-id", "I", "--total", "10", "--currency", "USD"]) == 2
+    assert "manifest has duplicate JSON fields" in capsys.readouterr().err

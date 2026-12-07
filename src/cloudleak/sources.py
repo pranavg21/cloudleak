@@ -164,13 +164,19 @@ def _sniff_encoding(path: Path, fmt: str) -> str:
 
 
 def _parse_manifest(path: Path) -> Manifest:
+    def unique_fields(fields: list[tuple[str, object]]) -> dict:
+        obj = dict(fields)
+        if len(obj) != len(fields):
+            raise InputError(f"{path.name}: manifest has duplicate JSON fields")
+        return obj
+
     try:
         with path.open("rb") as stream:
             raw = stream.read(64 * 1024 * 1024 + 1)
         if len(raw) > 64 * 1024 * 1024:
             raise InputError(f"{path.name}: manifest larger than 64 MiB")
-        doc = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        doc = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise InputError(f"{path.name}: manifest is not valid JSON ({exc}).") from exc
     if not isinstance(doc, dict):
         raise InputError(f"{path.name}: expected a JSON object in the manifest")

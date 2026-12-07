@@ -6,7 +6,8 @@ All notable changes are documented here. This project uses semantic versioning; 
 ## Unreleased
 
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
-  amounts in scope. Audit reports with failed checks omit the variance bridge.
+  amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
+  reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.
 - Legacy AWS CUR and CUR 2.0 are rejected when they describe the same delivery scope. Azure partitioned exports
   use the cost basis declared in their manifests.
 - Variance preserves totals when missing labels coexist with literal service names. Its CSV includes exact bridge

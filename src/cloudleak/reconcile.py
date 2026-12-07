@@ -17,7 +17,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from cloudleak.analysis import period_statuses
-from cloudleak.doctor import require_complete_delivery, require_unambiguous_invoice_columns
+from cloudleak.doctor import (
+    manifest_membership,
+    require_complete_delivery,
+    require_nonoverlapping_delivery,
+    require_unambiguous_invoice_columns,
+)
 from cloudleak.engine import Workspace
 from cloudleak.errors import InputError
 from cloudleak.findings import Finding
@@ -198,10 +203,7 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
     require_complete_delivery(ws)
     require_unambiguous_invoice_columns(ws)
     statuses = period_statuses(ws)
-    manifest_sources = set()
-    for manifest in ws.discovery.manifests:
-        partitions, _ = manifest.match_partitions(ws.discovery.files)
-        manifest_sources.update(source.source_id for source in partitions.values())
+    manifest_sources = set(manifest_membership(ws))
     compared = set()
     requested = set()
     results = []
@@ -224,6 +226,11 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
             FROM items WHERE {possible} GROUP BY ALL ORDER BY ALL""", params)
         scoped = _check_scope(rows, selectors, e)
         billed = [r for r in scoped if r["cost_basis"] == "billed" and r["currency"] == e.currency]
+        source_ids = {r["source_id"] for r in billed}
+        overlap = []
+        if len(source_ids) > 1:
+            overlap = require_nonoverlapping_delivery(
+                ws, where=f"{where} AND currency = ? AND cost_basis = 'billed'", params=[*params, e.currency])
         keys = {tuple(r[k] for k in _SCOPE_KEYS) + (e.currency,) for r in billed}
         if compared & keys:
             raise InputError("Invoice expectations overlap and would reuse the same billed rows.")
@@ -256,10 +263,9 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
         finality = ("preliminary_estimate" if "preliminary_estimate" in fins
                     else "finalized" if fins == {"finalized"} else "unknown")
         approximate = any(r["approximate"] for r in billed)
-        source_ids = {r["source_id"] for r in billed}
         missing_credits = any(s.file.source_id in source_ids and s.detected == "gcp"
                               and not s.mapping.capabilities.get("credits") for s in ws.recognized)
-        notes = []
+        notes = [f"{check.check_id} [{check.scope}]: {check.message}" for check in overlap]
         if not n:
             status = "no_rows"
             notes.append("No billed rows match this invoice's scope and currency.")
@@ -268,7 +274,8 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
             notes.extend(_explanations(providers, components, diff, finality))
         else:
             identified = all(r["invoice_id"] and r["billing_account_id"] for r in billed)
-            status = "match" if identified and finality == "finalized" and not approximate else "not_conclusive"
+            conclusive = identified and finality == "finalized" and not (approximate or overlap)
+            status = "match" if conclusive else "not_conclusive"
             if diff:
                 notes.append(f"Residual {fmt(diff)} {e.currency} falls within tolerance {fmt(tolerance)}.")
             else:

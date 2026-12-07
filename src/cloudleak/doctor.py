@@ -186,6 +186,51 @@ def require_complete_delivery(ws: Workspace, *, root: str | None = None) -> None
             raise InputError(f"{check.check_id}: {check.message}", hint=check.remediation)
 
 
+def manifest_membership(ws: Workspace) -> dict[int, int]:
+    membership = {}
+    for index, manifest in enumerate(ws.discovery.manifests, start=1):
+        partitions, _ = manifest.match_partitions(ws.discovery.files)
+        for source in partitions.values():
+            membership.setdefault(source.source_id, index)
+    return membership
+
+
+def overlap_checks(ws: Workspace, *, where: str = "TRUE", params: list | None = None) -> list[CheckResult]:
+    if len(ws.sources) < 2:
+        return []
+    membership = manifest_membership(ws)
+    # A manifest can put legitimate identical rows in distinct partitions.
+    cases = " ".join(f"WHEN {source} THEN {index}" for source, index in membership.items())
+    delivery = f"CASE source_id {cases} ELSE -source_id END" if cases else "-source_id"
+    overlap = ws.rows(f"""
+        WITH line_keys AS (
+          SELECT source_id, {delivery} AS delivery,
+                 hash(provider, billing_account_id, sub_account_id, resource_id, service, sku, sku_detail,
+                      charge_raw, charge_start, charge_end, billing_period, currency, cost, usage_quantity,
+                      usage_unit, invoice_issuer, invoice_id, cost_basis, region) AS h
+          FROM valid WHERE {where}),
+        duplicates AS (SELECT h FROM line_keys GROUP BY h HAVING count(DISTINCT delivery) > 1)
+        SELECT source_id, count(*) AS n, count(duplicates.h) AS dup, count(DISTINCT duplicates.h) AS keys
+        FROM line_keys LEFT JOIN duplicates USING (h) GROUP BY 1 HAVING count(duplicates.h) > 0 ORDER BY 1""", params)
+    names = {s.file.source_id: _src_name(s) for s in ws.sources}
+    return [CheckResult(
+        "CL-ACC-006", "FAIL" if 2 * row["dup"] >= row["n"] else "WARN",
+        f"{row['dup']:,} of {row['n']:,} rows ({row['dup'] / row['n']:.0%}) share accounting fields "
+        "with files outside the same manifest.",
+        names[row["source_id"]], "Supply the manifest and its partitions, or isolate the intended delivery.",
+        {"duplicated_rows": row["dup"], "duplicated_line_items": row["keys"], "rows": row["n"]})
+        for row in overlap]
+
+
+def require_nonoverlapping_delivery(ws: Workspace, *, where: str = "TRUE",
+                                    params: list | None = None) -> list[CheckResult]:
+    checks = overlap_checks(ws, where=where, params=params)
+    for result in checks:
+        if result.status == "FAIL":
+            raise InputError(f"{result.check_id} [{result.scope}]: {result.message}", hint=result.remediation)
+    return checks
+
+
 def _invoice_column_collisions(source: LoadedSource) -> Iterator[tuple[str, str]]:
     mapping = source.mapping
     if mapping is None or not source.header_issues:
@@ -216,6 +261,7 @@ def require_comparable_costs(ws: Workspace, *, where: str = "TRUE") -> None:
                    else "a floating-point amount too large to resolve individual cents")
         raise InputError(f"{name}: {problem} at data row {first['source_row']}",
                          hint="Supply costs that fit DECIMAL(38,12) exactly, or run doctor for details.")
+    require_nonoverlapping_delivery(ws, where=where)
 
 
 @money_context
@@ -380,31 +426,9 @@ def run_doctor(ws: Workspace) -> DoctorReport:
     else:
         add(CheckResult("CL-ACC-005", "INFO", "Only usage charges present (no tax, credit, refund or fee rows)."))
 
-    # Identical line items in different files: overlapping deliveries. When at least half of a file
-    # reappears elsewhere, it is a duplicated delivery and totals are wrong -> FAIL.
-    overlap = ws.rows("""
-        WITH k AS (
-          SELECT source_id, provider,
-                 hash(provider, billing_account_id, sub_account_id, resource_id, service, sku, sku_detail,
-                      charge_raw, charge_start, charge_end, billing_period, currency, cost, usage_quantity,
-                      usage_unit, invoice_issuer, invoice_id, cost_basis, region) AS h
-          FROM valid),
-        c AS (SELECT h, count(DISTINCT source_id) AS ns FROM k GROUP BY h)
-        SELECT k.source_id, any_value(provider) AS provider, count(*) AS n,
-               count(*) FILTER (WHERE ns > 1) AS dup, count(DISTINCT h) FILTER (WHERE ns > 1) AS keys
-        FROM k JOIN c USING (h) GROUP BY 1 HAVING count(*) FILTER (WHERE ns > 1) > 0 ORDER BY 1""")
-    if overlap:
-        for r in overlap:
-            share = r["dup"] / r["n"]
-            status = "FAIL" if share >= 0.5 else "WARN"
-            add(CheckResult("CL-ACC-006", status,
-                            f"{r['dup']:,} of {r['n']:,} rows ({share:.0%}) share accounting fields with another file."
-                            + (" Verify partition membership before using these totals."
-                               if status == "FAIL" else " Check for overlapping deliveries."),
-                            names[r["source_id"]], "Compare the manifest and keep each partition once.",
-                            {"duplicated_rows": r["dup"], "duplicated_line_items": r["keys"], "rows": r["n"]}))
-    else:
-        add(CheckResult("CL-ACC-006", "PASS", "No selected accounting signature appears in more than one file."))
+    overlap = overlap_checks(ws)
+    out.extend(overlap or [CheckResult("CL-ACC-006", "PASS",
+                                       "No selected accounting signature overlaps across deliveries.")])
 
     principal = ws.rows("""SELECT provider, billing_account_id, cost_basis,
                                   list(DISTINCT billing_period ORDER BY billing_period) AS periods
