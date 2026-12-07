@@ -102,7 +102,7 @@ cloudleak variance cloudleak-demo/m1 cloudleak-demo/m2 -o brief.html
 | --- | --- | --- |
 | `cloudleak doctor PATH…` | Check completeness, finality and data quality before trusting a number. `--format junit` / `-o checks.xml` for CI | 0 ok · 1 a check reached `--fail-on` (default `fail`) |
 | `cloudleak audit PATH… -o brief.html` | Full brief: totals, bridge, Level-2 findings, data quality, provenance | 0 · 1 per `--fail-on` (`fail`, `warn`, `findings`, `never`) |
-| `cloudleak variance BASE CURRENT` | Explain what changed between two periods (or one path holding two) | 0 |
+| `cloudleak variance BASE CURRENT` | Explain what changed between two periods (or one path holding two). CSV contains the bridge. | 0 · 2 for invalid input or a known delivery error |
 | `cloudleak reconcile PATH --invoice-id ID --total 812.36 --currency USD` | Compare billed amounts. Use `--invoices invoices.csv` for several invoices. | 0 within tolerance (inspect finality and status) · 1 difference or no matching rows · 2 invalid or ambiguous input |
 | `cloudleak diff BEFORE AFTER` | Compare totals by charge category, service and account, row counts, and invoice coverage across deliveries | 0 · 1 with `--fail-on-change` |
 | `cloudleak redact PATH… -o out.zip` | Pseudonymize for sharing; fail-closed | 0 · 2 if the publication checks fail |
@@ -132,7 +132,8 @@ version markers, invoice scope and precision in [`test_invoice_scope_precision.p
 
 When a provider manifest is available, include it with the delivery. Reconciliation checks its listed files
 and declared row counts before comparing amounts. Without a manifest the CLI cannot verify that all
-partitions arrived. Reconciliation CSV contains one row per requested invoice comparison.
+partitions arrived. Reconciliation CSV contains one row per requested invoice comparison. The `delivery_completeness` field identifies whether the supplied
+manifest covered all billed sources in the comparison.
 
 A zero reconciliation exit code means the compared amounts agree within tolerance. Inspect the signed difference, status and period finality before treating that result as an invoice close.
 

@@ -227,6 +227,12 @@ def month_start(expr: str) -> str:
     return f"CAST(date_trunc('month', {expr}) AS DATE)"
 
 
+def native_billing_period(cols: Columns, column: str, charge_start: str) -> str:
+    """Infer the month from usage only when the provider date is absent."""
+    return (f"CASE WHEN {cols.text(column)} IS NULL THEN {month_start(charge_start)} "
+            f"ELSE {month_start(cols.ts(column))} END")
+
+
 def json_object_from_columns(cols: Columns, names: list[str], key_of) -> str:
     """Build a JSON object from separate tag columns, omitting blank values."""
     if not names:

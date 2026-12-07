@@ -10,7 +10,7 @@ every column. They are kept: blind de-duplication silently halves spend.
 
 from __future__ import annotations
 
-from cloudleak.providers.base import NULL_MONEY, Columns, Mapping, month_start, norm
+from cloudleak.providers.base import NULL_MONEY, Columns, Mapping, native_billing_period, norm
 
 SIGNATURE = ("cost_in_billing_currency", "pre_tax_cost", "meter_category", "subscription_id",
              "resource_group", "meter_sub_category", "charge_type", "subscription_guid")
@@ -88,7 +88,6 @@ def build(cols: Columns, *, basis_hint: str | None = None) -> Mapping:
     )
     pricing = c.text("pricing_model")
     date = c.ts("date", "usage_date", "usage_date_time")
-    period = c.ts("billing_period_start_date")
     m = Mapping(
         provider="azure",
         dataset="azure_" + {"billed": "actual", "amortized": "amortized"}.get(basis, "unknown_basis"),
@@ -102,10 +101,10 @@ def build(cols: Columns, *, basis_hint: str | None = None) -> Mapping:
         sub_account_name=c.text("subscription_name"),
         invoice_id=c.text("invoice_id", "invoice"),
         invoice_issuer=c.text("invoice_issuer_name"),
-        billing_period_start=f"COALESCE({month_start(period)}, {month_start(date)})",
+        billing_period_start=native_billing_period(c, "billing_period_start_date", date),
         charge_start=date,
         charge_end=f"{date} + INTERVAL 1 DAY",
-        currency=c.text("billing_currency", "billing_currency_code", "currency"),
+        currency=c.text("billing_currency", "billing_currency_code", "currency") if cost_col else "'USD'",
         charge_raw=ctype,
         charge_category=CHARGE_MAP.format(t=ctype),
         service=c.text("meter_category", "service_name", "consumed_service", "product_name"),

@@ -6,7 +6,7 @@ branding:
   color: blue
 inputs:
   path:
-    description: Export file(s) or directory to check (space-separated).
+    description: Export file or directory to check. For multiple paths, use one per line.
     required: true
   fail-on:
     description: Fail the step when any check reaches this status (fail, warn or never).
@@ -41,5 +41,15 @@ runs:
         CL_JUNIT: ${{ inputs.junit }}
         CL_SARIF: ${{ inputs.sarif }}
       run: |
-        # shellcheck disable=SC2086 # paths are intentionally split on spaces
-        cloudleak doctor $CL_PATH --fail-on "$CL_FAIL_ON" -o "$CL_JUNIT" -o "$CL_SARIF" --no-color
+        paths=()
+        if [[ -e "$CL_PATH" ]]; then
+          paths=("$CL_PATH")
+        elif [[ "$CL_PATH" == *$'\n'* ]]; then
+          while IFS= read -r path; do
+            if [[ -n "$path" ]]; then paths+=("$path"); fi
+          done <<< "$CL_PATH"
+        else
+          # Preserve the original space-separated format for existing workflows.
+          read -r -a paths <<< "$CL_PATH"
+        fi
+        cloudleak doctor --fail-on "$CL_FAIL_ON" -o "$CL_JUNIT" -o "$CL_SARIF" --no-color -- "${paths[@]}"

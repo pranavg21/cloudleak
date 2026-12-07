@@ -74,7 +74,7 @@ MACROS = [
         THEN TRY_CAST(cl_scientific_money(x) AS {SQL_MONEY}) END""",
     # Timestamps: ISO 8601 (with or without zone), BigQuery's '... UTC',
     # Azure's MM/DD/YYYY, and compact YYYYMMDD. Zoned values become UTC.
-    """CREATE OR REPLACE MACRO cl_ts(x) AS COALESCE(
+    """CREATE MACRO cl_parse_ts(x) AS COALESCE(
         CAST(TRY_CAST(x AS TIMESTAMPTZ) AS TIMESTAMP),
         TRY_STRPTIME(x, '%m/%d/%Y'),
         TRY_STRPTIME(x, '%m/%d/%Y %H:%M:%S'),
@@ -82,6 +82,8 @@ MACROS = [
         TRY_STRPTIME(x, '%Y%m%d'),
         TRY_STRPTIME(x, '%Y%m%dT%H%M%S.%gZ'),
         TRY_STRPTIME(x, '%Y%m%dT%H%M%SZ'))""",
+    """CREATE MACRO cl_ts(x) AS CASE WHEN cl_parse_ts(x) >= TIMESTAMP '0001-01-01'
+        AND cl_parse_ts(x) < TIMESTAMP '10000-01-01' THEN cl_parse_ts(x) END""",
 ]
 
 SERVICE_CATEGORY_SQL = """CASE
@@ -283,9 +285,13 @@ class Workspace:
         self.con.execute("SET TimeZone = 'UTC'")
         for macro in MACROS:
             self.con.execute(macro)
-        self.sources: list[LoadedSource] = []
-        for src in self.discovery.files:
-            self.sources.append(self._load(src))
+        manifest_bases: dict[int, set[str]] = {}
+        for manifest in self.discovery.manifests:
+            if manifest.cost_basis:
+                partitions, _ = manifest.match_partitions(self.discovery.files)
+                for file in partitions.values():
+                    manifest_bases.setdefault(file.source_id, set()).add(manifest.cost_basis)
+        self.sources = [self._load(src, manifest_bases.get(src.source_id, set())) for src in self.discovery.files]
         unknown = [s for s in self.sources if s.mapping is None]
         if unknown and not allow_unknown:
             names = ", ".join(s.file.display_name for s in unknown)
@@ -303,7 +309,7 @@ class Workspace:
         self.con.execute("SET lock_configuration = true")
 
     # -- loading -----------------------------------------------------------
-    def _load(self, src: SourceFile) -> LoadedSource:
+    def _load(self, src: SourceFile, manifest_bases: set[str]) -> LoadedSource:
         table = f"raw_{src.source_id:04d}"
         path = sql_str(str(src.path))
         issues: list[str] = []
@@ -352,14 +358,22 @@ class Workspace:
         mapping = None
         basis_evidence = None
         if name == "azure":
-            root = self._root_of(src.path)
-            # Include the basename of the discovery root: explicit file arguments
-            # have their parent as root. Do not use unrelated absolute ancestors.
-            hint = azure_adapter.basis_from_name(str(Path(root.name) / src.path.relative_to(root)))
+            names = set()
+            # Include the discovery root's basename without using unrelated absolute ancestors.
+            for path in src.paths:
+                root = self._root_of(path)
+                hint = azure_adapter.basis_from_name(str(Path(root.name) / path.relative_to(root)))
+                if hint:
+                    names.add(hint)
+            hint = "conflict" if len(names) > 1 else next(iter(names), None)
             q = azure_adapter.infer_basis_sql(table, cols)
             data_hint = self.con.execute(q).fetchone()[0] if q else None
-            if "conflict" in (hint, data_hint) or (hint and data_hint and hint != data_hint):
-                hint, basis_evidence = None, "conflicting file name or charge type evidence"
+            evidence = {basis for basis in (hint, data_hint) if basis}
+            evidence.update(manifest_bases)
+            if len(evidence) > 1 or "conflict" in evidence:
+                hint, basis_evidence = None, "conflicting manifest, file name or charge type evidence"
+            elif manifest_bases:
+                hint, basis_evidence = next(iter(manifest_bases)), "Azure manifest exportConfig.type"
             elif hint:
                 basis_evidence = "file or folder name"
             elif data_hint:
@@ -379,14 +393,16 @@ class Workspace:
 
     def source_ids_for(self, path: str | os.PathLike) -> list[int]:
         resolved = Path(path).expanduser().resolve()
-        return [s.file.source_id for s in self.sources if s.file.path == resolved or resolved in s.file.path.parents]
+        return [s.file.source_id for s in self.sources
+                if any(path == resolved or resolved in path.parents for path in s.file.paths)]
 
     def _check_dataset_overlap(self, source_ids: list[int]) -> None:
-        """A detailed GCP export, native bill, or FOCUS export may describe the same charges."""
+        """Alternative native and FOCUS exports may describe the same charges."""
         adapters = {s.mapping.dataset for s in self.recognized if s.file.source_id in source_ids}
+        aws_pair = {"aws_cur2", "aws_cur_legacy"} <= adapters
         gcp_pair = {"gcp_standard", "gcp_detailed"} <= adapters
         focus_pair = any(d.startswith("focus_") for d in adapters) and any(not d.startswith("focus_") for d in adapters)
-        if not (gcp_pair or focus_pair):
+        if not (aws_pair or gcp_pair or focus_pair):
             return
         overlap = self.rows("""
             WITH scopes AS (
@@ -400,7 +416,8 @@ class Workspace:
                    OR b.billing_account_id IS NULL)
               AND (a.billing_period_start = b.billing_period_start OR a.billing_period_start IS NULL
                    OR b.billing_period_start IS NULL)
-            WHERE (a.dataset = 'gcp_detailed' AND b.dataset = 'gcp_standard')
+            WHERE (a.dataset = 'aws_cur2' AND b.dataset = 'aws_cur_legacy')
+               OR (a.dataset = 'gcp_detailed' AND b.dataset = 'gcp_standard')
                OR (starts_with(a.dataset, 'focus_') <> starts_with(b.dataset, 'focus_'))
             LIMIT 1
         """, [source_ids])
@@ -443,7 +460,7 @@ class Workspace:
             SELECT *,
               strftime(billing_period_start, '%Y-%m') AS billing_period,
               CAST(charge_start AS DATE) AS charge_date,
-              (cost_raw IS NOT NULL AND cost IS NULL) AS cost_parse_error,
+              (cost IS NULL) AS cost_parse_error,
               lower(concat_ws(' ', service, sku, sku_detail)) AS signature_text,
               CASE WHEN charge_category IN ('tax', 'credit', 'refund', 'discount', 'adjustment')
                    THEN charge_category
