@@ -17,7 +17,7 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 | `CL-ACC-003` | accounting | Full-period coverage | Whether each billing period contains usage for every day of the month. |
 | `CL-ACC-004` | accounting | Cost basis not mixed | Azure actual and amortized exports for the same scope are reported separately, never summed. |
 | `CL-ACC-005` | accounting | Charge composition | Tax, credits, refunds, discounts, fees and purchases are separated from usage. |
-| `CL-ACC-006` | accounting | No overlapping deliveries | Identical line items in two different files indicate overlapping exports and double counting. |
+| `CL-ACC-006` | accounting | No overlapping deliveries | Matching accounting fields across files can indicate overlapping deliveries. |
 | `CL-ACC-007` | accounting | Billed versus effective cost | Difference between billed and amortized (effective) cost, where both are present. |
 | `CL-ACC-008` | accounting | Every export covers every period | A provider or billing account with no rows in a period that other exports cover. Comparisons across that period would mistake a missing file for a change in spend. |
 | `CL-DQ-001` | data_quality | Resource identifiers present | Share of usage cost carrying a resource ID; exports without resource IDs cannot support resource-level findings. |

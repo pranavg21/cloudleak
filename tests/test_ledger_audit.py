@@ -177,6 +177,7 @@ def test_hardlinked_source_is_available_to_both_snapshot_roles(tmp_path, capsys)
     shared = write_csv(before / "shared.csv", COLS, [charge(), charge("2026-10")])
     write_csv(after / "additional.csv", COLS, [charge("2026-10", BilledCost="1")])
     os.link(shared, after / "shared.csv")
-    assert main(["variance", str(before), str(after), "--format", "json"]) == 0
+    assert main(["variance", str(before), str(after), "--base", "2026-09", "--current", "2026-10",
+                 "--format", "json"]) == 0
     bridge, = json.loads(capsys.readouterr().out)["variance"]
     assert (bridge["base_total"], bridge["current_total"], bridge["delta"]) == ("10.00", "11.00", "1.00")

@@ -66,7 +66,7 @@ CATALOG: list[CheckSpec] = [
     CheckSpec("CL-ACC-005", "Charge composition", "accounting",
               "Tax, credits, refunds, discounts, fees and purchases are separated from usage."),
     CheckSpec("CL-ACC-006", "No overlapping deliveries", "accounting",
-              "Identical line items in two different files indicate overlapping exports and double counting."),
+              "Matching accounting fields across files can indicate overlapping deliveries."),
     CheckSpec("CL-ACC-007", "Billed versus effective cost", "accounting",
               "Difference between billed and amortized (effective) cost, where both are present."),
     CheckSpec("CL-ACC-008", "Every export covers every period", "accounting",
@@ -398,13 +398,13 @@ def run_doctor(ws: Workspace) -> DoctorReport:
             share = r["dup"] / r["n"]
             status = "FAIL" if share >= 0.5 else "WARN"
             add(CheckResult("CL-ACC-006", status,
-                            f"{r['dup']:,} of {r['n']:,} rows ({share:.0%}) also appear identically in another file."
-                            + (" This file duplicates another delivery; totals count it twice."
-                               if status == "FAIL" else " Overlapping deliveries double count."),
-                            names[r["source_id"]], "Keep only the latest delivery for each billing period.",
+                            f"{r['dup']:,} of {r['n']:,} rows ({share:.0%}) share accounting fields with another file."
+                            + (" Verify partition membership before using these totals."
+                               if status == "FAIL" else " Check for overlapping deliveries."),
+                            names[r["source_id"]], "Compare the manifest and keep each partition once.",
                             {"duplicated_rows": r["dup"], "duplicated_line_items": r["keys"], "rows": r["n"]}))
     else:
-        add(CheckResult("CL-ACC-006", "PASS", "No line item appears in more than one file."))
+        add(CheckResult("CL-ACC-006", "PASS", "No selected accounting signature appears in more than one file."))
 
     principal = ws.rows("""SELECT provider, billing_account_id, cost_basis,
                                   list(DISTINCT billing_period ORDER BY billing_period) AS periods
@@ -649,9 +649,8 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
     for m, s in stale:
         add(CheckResult("CL-ING-003", "FAIL",
                         f"{s.file.path.parent.name}/{s.file.path.name} sits inside the delivery folder of "
-                        f"{m.path.name} but is not listed in it: it belongs to an older delivery and double counts.",
-                        s.file.display_name, "Delete files not listed in the current manifest, or pass only the "
-                        "files the manifest lists."))
+                        f"{m.path.name} but is not listed in it. It could overlap this delivery.",
+                        s.file.display_name, "Supply only the manifest and matching partitions for this delivery."))
 
     # Two complete deliveries of the same export and period.
     groups: dict[tuple, list] = defaultdict(list)
@@ -662,5 +661,5 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
         if len(ms) > 1:
             add(CheckResult("CL-ING-003", "FAIL",
                             f"{len(ms)} deliveries of the same {kind} export for {period} are present "
-                            f"({', '.join(str(x.path.parent.name) for x in ms[:4])}); every row would be counted "
-                            f"{len(ms)} times.", period, "Keep only the latest delivery (newest manifest)."))
+                            f"({', '.join(str(x.path.parent.name) for x in ms[:4])}). Their data may overlap.",
+                            period, "Keep only the intended delivery and its manifest."))
