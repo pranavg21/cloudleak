@@ -16,7 +16,7 @@ Accounting notes encoded here:
 
 from __future__ import annotations
 
-from cloudleak.providers.base import NULL_MONEY, Columns, Mapping, json_object_from_columns, month_start
+from cloudleak.providers.base import NULL_MONEY, Columns, Mapping, json_object_from_columns, native_billing_period
 
 SIGNATURE = ("line_item_unblended_cost", "line_item_usage_account_id", "line_item_line_item_type",
              "line_item_product_code", "bill_payer_account_id")
@@ -91,7 +91,6 @@ END"""
   WHEN {ltype} = 'Usage' THEN 'on_demand'
   ELSE 'unknown' END"""
 
-    period_start = c.ts("bill_billing_period_start_date")
     charge_start = c.ts("line_item_usage_start_date")
     m = Mapping(
         provider="aws",
@@ -106,7 +105,7 @@ END"""
         sub_account_name=c.text("line_item_usage_account_name"),
         invoice_id=c.text("bill_invoice_id"),
         invoice_issuer=c.text("bill_invoicing_entity"),
-        billing_period_start=f"COALESCE({month_start(period_start)}, {month_start(charge_start)})",
+        billing_period_start=native_billing_period(c, "bill_billing_period_start_date", charge_start),
         charge_start=charge_start,
         charge_end=c.ts("line_item_usage_end_date"),
         currency=c.text("line_item_currency_code", "bill_billing_currency"),

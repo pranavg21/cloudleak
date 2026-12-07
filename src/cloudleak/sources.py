@@ -14,6 +14,8 @@ import json
 import os
 import stat
 import zlib
+from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,6 +41,33 @@ class Manifest:
     columns: list[str] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)  # full object keys as listed
     identity: str = ""  # which export this manifest belongs to (report / export name and scope)
+    cost_basis: str | None = None  # Azure exportConfig.type when available
+
+    def match_partitions(self, files: Iterable[SourceFile]) -> tuple[dict[str, SourceFile], list[str]]:
+        """Match full relative keys, falling back to a uniquely named flattened partition."""
+        local = defaultdict(list)
+        for file in files:
+            for path in file.paths:
+                if self.path.parent in path.parents:
+                    local[path.name].append((path, file))
+        counts = Counter(self.files)
+        matched = {}
+        missing = []
+        for key in self.keys:
+            name = key.rsplit("/", 1)[-1]
+            matches = []
+            for path, file in local[name]:
+                relative = path.relative_to(self.path.parent).as_posix()
+                if relative == name:
+                    if counts[name] == 1:
+                        matches.append(file)
+                elif key == relative or key.endswith("/" + relative):
+                    matches.append(file)
+            if len(matches) == 1 and key not in matched:
+                matched[key] = matches[0]
+            else:
+                missing.append(key)
+        return matched, missing
 
     def to_dict(self) -> dict:
         return {
@@ -60,6 +89,11 @@ class SourceFile:
     source_id: int = 0
     encoding: str = "utf-8"
     decompressed_size: int | None = None
+    aliases: list[Path] = field(default_factory=list)
+
+    @property
+    def paths(self) -> list[Path]:
+        return [self.path, *self.aliases]
 
     @property
     def display_name(self) -> str:
@@ -130,13 +164,19 @@ def _sniff_encoding(path: Path, fmt: str) -> str:
 
 
 def _parse_manifest(path: Path) -> Manifest:
+    def unique_fields(fields: list[tuple[str, object]]) -> dict:
+        obj = dict(fields)
+        if len(obj) != len(fields):
+            raise InputError(f"{path.name}: manifest has duplicate JSON fields")
+        return obj
+
     try:
         with path.open("rb") as stream:
             raw = stream.read(64 * 1024 * 1024 + 1)
         if len(raw) > 64 * 1024 * 1024:
             raise InputError(f"{path.name}: manifest larger than 64 MiB")
-        doc = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        doc = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise InputError(f"{path.name}: manifest is not valid JSON ({exc}).") from exc
     if not isinstance(doc, dict):
         raise InputError(f"{path.name}: expected a JSON object in the manifest")
@@ -189,11 +229,16 @@ def _parse_manifest(path: Path) -> Manifest:
         cfg = doc.get("exportConfig") or {}
         time_period = cfg.get("timePeriod") if isinstance(cfg, dict) else None
         period = time_period.get("from") if isinstance(time_period, dict) else None
+        run = doc.get("runInfo")
+        if period is None and isinstance(run, dict):
+            period = run.get("startDate")
+        export_type = cfg.get("type") if isinstance(cfg, dict) else None
+        basis = {"actualcost": "billed", "amortizedcost": "amortized"}.get(str(export_type).lower())
         ident = "|".join(str(cfg.get(k, "")) for k in ("exportName", "resourceId")) if isinstance(cfg, dict) else ""
         return Manifest(
             path, "azure_cost_export", sha, files, counts, keys=keys, identity=ident,
             billing_period=_yyyymm(period),
-            declared_rows=row_count(doc),
+            declared_rows=row_count(doc), cost_basis=basis,
         )
     return Manifest(path, "unknown", sha)
 
@@ -259,7 +304,8 @@ def discover(paths: list[str | os.PathLike], *, max_decompressed: int = 64 << 30
 
     files: list[SourceFile] = []
     manifests: list[Manifest] = []
-    seen: set[tuple[int, int]] = set()
+    seen_manifests: set[tuple[int, int]] = set()
+    seen_files: dict[tuple[int, int], SourceFile] = {}
     for path in candidates:
         lname = path.name.lower()
         manifest = lname in MANIFEST_NAMES or lname.endswith("-manifest.json")
@@ -278,11 +324,15 @@ def discover(paths: list[str | os.PathLike], *, max_decompressed: int = 64 << 30
         if not stat.S_ISREG(info.st_mode):
             raise InputError(f"{path}: expected a regular input file")
         identity = (info.st_dev, info.st_ino)
-        if identity in seen:
-            continue
-        seen.add(identity)
         if manifest:
-            manifests.append(_parse_manifest(path))
+            if identity not in seen_manifests:
+                manifests.append(_parse_manifest(path))
+                seen_manifests.add(identity)
+            continue
+        if identity in seen_files:
+            source = seen_files[identity]
+            if path not in source.paths:
+                source.aliases.append(path)
             continue
         size = info.st_size
         if size == 0:
@@ -291,8 +341,9 @@ def discover(paths: list[str | os.PathLike], *, max_decompressed: int = 64 << 30
         if fmt == "csv.gz":
             decompressed = _check_gzip(path, size, max_decompressed)
         encoding = _sniff_encoding(path, fmt) if fmt != "parquet" else "binary"
-        files.append(SourceFile(path, fmt, size, _sha256(path), encoding=encoding,
-                                decompressed_size=decompressed))
+        source = SourceFile(path, fmt, size, _sha256(path), encoding=encoding, decompressed_size=decompressed)
+        files.append(source)
+        seen_files[identity] = source
 
     files.sort(key=lambda f: str(f.path))
     for i, f in enumerate(files, 1):

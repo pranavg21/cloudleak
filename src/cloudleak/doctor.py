@@ -12,16 +12,20 @@ the catalog can be documented. Status meanings:
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from cloudleak.analysis import period_statuses
 from cloudleak.engine import LoadedSource, Workspace
-from cloudleak.money import display, fmt, pct
+from cloudleak.errors import InputError
+from cloudleak.money import display, fmt, money_context, pct
 from cloudleak.providers import focus as focus_adapter
 from cloudleak.providers.base import Columns, quote_ident
+from cloudleak.sources import Manifest
 
 STATUSES = ("PASS", "INFO", "WARN", "FAIL", "SKIP")
 
@@ -44,11 +48,11 @@ CATALOG: list[CheckSpec] = [
     CheckSpec("CL-ING-004", "Manifest row counts", "ingestion",
               "Row counts declared by an Azure export manifest match the rows read."),
     CheckSpec("CL-ING-005", "Cost values parse exactly", "ingestion",
-              "Every non-blank cost value is a plain decimal. Unparseable values are counted, never zeroed."),
+              "Every row has a cost that fits DECIMAL(38,12) exactly. Missing and invalid values are reported."),
     CheckSpec("CL-ING-006", "Dates and billing periods parse", "ingestion",
               "Every row has a usage date and a billing period CloudLeak can place in UTC."),
     CheckSpec("CL-ING-007", "Decimal precision preserved", "ingestion",
-              "Cost values with more than 12 decimal places are rounded at the 12th place."),
+              "Nonzero fractional digits beyond the 12th decimal place cannot be represented and are rejected."),
     CheckSpec("CL-ING-008", "Unambiguous column names", "ingestion",
               "No two columns normalize to the same name."),
     CheckSpec("CL-ACC-001", "Single currency per total", "accounting",
@@ -62,7 +66,7 @@ CATALOG: list[CheckSpec] = [
     CheckSpec("CL-ACC-005", "Charge composition", "accounting",
               "Tax, credits, refunds, discounts, fees and purchases are separated from usage."),
     CheckSpec("CL-ACC-006", "No overlapping deliveries", "accounting",
-              "Identical line items in two different files indicate overlapping exports and double counting."),
+              "Matching accounting fields across files can indicate overlapping deliveries."),
     CheckSpec("CL-ACC-007", "Billed versus effective cost", "accounting",
               "Difference between billed and amortized (effective) cost, where both are present."),
     CheckSpec("CL-ACC-008", "Every export covers every period", "accounting",
@@ -148,12 +152,19 @@ def _src_name(s: LoadedSource) -> str:
     return s.file.display_name
 
 
-def delivery_checks(ws: Workspace) -> list[CheckResult]:
+def delivery_checks(ws: Workspace, *, root: str | None = None) -> list[CheckResult]:
     """Check delivery integrity without running unrelated analytical checks."""
     results: list[CheckResult] = []
     add = results.append
+    sources = ws.sources
+    manifests = ws.discovery.manifests
+    if root is not None:
+        ids = set(ws.source_ids_for(root))
+        path = Path(root).expanduser().resolve()
+        sources = [s for s in sources if s.file.source_id in ids]
+        manifests = [m for m in manifests if path in m.path.parents]
     by_sha: dict[tuple[str, str | None], list[str]] = defaultdict(list)
-    for s in ws.sources:
+    for s in sources:
         by_sha[(s.file.sha256, s.mapping.cost_basis if s.mapping else None)].append(_src_name(s))
     dupes = {k: v for k, v in by_sha.items() if len(v) > 1}
     if dupes:
@@ -162,13 +173,98 @@ def delivery_checks(ws: Workspace) -> list[CheckResult]:
                             remediation="Remove the duplicate copies; every row would otherwise be counted twice.",
                             metrics={"sha256": sha}))
     else:
-        add(CheckResult("CL-ING-002", "PASS", f"{len(ws.sources)} distinct files."))
+        add(CheckResult("CL-ING-002", "PASS", f"{len(sources)} distinct files."))
 
-    _manifest_checks(ws, add)
+    _manifest_checks(sources, manifests, add)
 
     return results
 
 
+def require_complete_delivery(ws: Workspace, *, root: str | None = None) -> None:
+    for check in delivery_checks(ws, root=root):
+        if check.status == "FAIL":
+            raise InputError(f"{check.check_id}: {check.message}", hint=check.remediation)
+
+
+def manifest_membership(ws: Workspace) -> dict[int, int]:
+    membership = {}
+    for index, manifest in enumerate(ws.discovery.manifests, start=1):
+        partitions, _ = manifest.match_partitions(ws.discovery.files)
+        for source in partitions.values():
+            membership.setdefault(source.source_id, index)
+    return membership
+
+
+def overlap_checks(ws: Workspace, *, where: str = "TRUE", params: list | None = None) -> list[CheckResult]:
+    if len(ws.sources) < 2:
+        return []
+    membership = manifest_membership(ws)
+    # A manifest can put legitimate identical rows in distinct partitions.
+    cases = " ".join(f"WHEN {source} THEN {index}" for source, index in membership.items())
+    delivery = f"CASE source_id {cases} ELSE -source_id END" if cases else "-source_id"
+    overlap = ws.rows(f"""
+        WITH line_keys AS (
+          SELECT source_id, {delivery} AS delivery,
+                 hash(provider, billing_account_id, sub_account_id, resource_id, service, sku, sku_detail,
+                      charge_raw, charge_start, charge_end, billing_period, currency, cost, usage_quantity,
+                      usage_unit, invoice_issuer, invoice_id, cost_basis, region) AS h
+          FROM valid WHERE {where}),
+        duplicates AS (SELECT h FROM line_keys GROUP BY h HAVING count(DISTINCT delivery) > 1)
+        SELECT source_id, count(*) AS n, count(duplicates.h) AS dup, count(DISTINCT duplicates.h) AS keys
+        FROM line_keys LEFT JOIN duplicates USING (h) GROUP BY 1 HAVING count(duplicates.h) > 0 ORDER BY 1""", params)
+    names = {s.file.source_id: _src_name(s) for s in ws.sources}
+    return [CheckResult(
+        "CL-ACC-006", "FAIL" if 2 * row["dup"] >= row["n"] else "WARN",
+        f"{row['dup']:,} of {row['n']:,} rows ({row['dup'] / row['n']:.0%}) share accounting fields "
+        "with files outside the same manifest.",
+        names[row["source_id"]], "Supply the manifest and its partitions, or isolate the intended delivery.",
+        {"duplicated_rows": row["dup"], "duplicated_line_items": row["keys"], "rows": row["n"]})
+        for row in overlap]
+
+
+def require_nonoverlapping_delivery(ws: Workspace, *, where: str = "TRUE",
+                                    params: list | None = None) -> list[CheckResult]:
+    checks = overlap_checks(ws, where=where, params=params)
+    for result in checks:
+        if result.status == "FAIL":
+            raise InputError(f"{result.check_id} [{result.scope}]: {result.message}", hint=result.remediation)
+    return checks
+
+
+def _invoice_column_collisions(source: LoadedSource) -> Iterator[tuple[str, str]]:
+    mapping = source.mapping
+    if mapping is None or not source.header_issues:
+        return
+    expressions = (mapping.cost, mapping.invoice_id, mapping.invoice_issuer, mapping.currency,
+                   mapping.billing_account_id, mapping.billing_period_start, mapping.provider_sql or "")
+    for first, second in Columns.from_names(source.columns).collisions:
+        if any(quote_ident(first) in expr for expr in expressions):
+            yield first, second
+
+
+def require_unambiguous_invoice_columns(ws: Workspace) -> None:
+    for source in ws.recognized:
+        for first, second in _invoice_column_collisions(source):
+            raise InputError(f"Ambiguous invoice columns {first!r} and {second!r} in {source.file.display_name}.",
+                             hint="Keep one unambiguous column for each invoice field.")
+
+
+def require_comparable_costs(ws: Workspace, *, where: str = "TRUE") -> None:
+    require_unambiguous_invoice_columns(ws)
+    bad = ws.rows(f"""SELECT source_id, source_row, cost_parse_error FROM items
+                      WHERE ({where}) AND (cost_parse_error OR billed_precision = 'cent_resolution_lost')
+                      ORDER BY source_id, source_row LIMIT 1""")
+    if bad:
+        first = bad[0]
+        name = next(s.file.display_name for s in ws.sources if s.file.source_id == first["source_id"])
+        problem = ("missing or invalid cost" if first["cost_parse_error"]
+                   else "a floating-point amount too large to resolve individual cents")
+        raise InputError(f"{name}: {problem} at data row {first['source_row']}",
+                         hint="Supply costs that fit DECIMAL(38,12) exactly, or run doctor for details.")
+    require_nonoverlapping_delivery(ws, where=where)
+
+
+@money_context
 def run_doctor(ws: Workspace) -> DoctorReport:
     out: list[CheckResult] = []
     add = out.append
@@ -186,7 +282,7 @@ def run_doctor(ws: Workspace) -> DoctorReport:
             label = m.dataset + (f" (FOCUS {m.focus_version})" if m.focus_version else "")
             status = "WARN" if m.cost_basis == "unknown" or s.rows == 0 else "PASS"
             if s.rows == 0:
-                m.notes.append("The file has a header but no data rows.")
+                label += " (header only)"
             add(CheckResult("CL-ING-001", status,
                             f"{label}; {s.rows:,} rows; cost basis: {m.cost_basis}"
                             + (f" (from {s.basis_evidence})" if s.basis_evidence else "") + ".",
@@ -200,14 +296,16 @@ def run_doctor(ws: Workspace) -> DoctorReport:
 
     out.extend(delivery_checks(ws))
 
-    bad = ws.rows("""SELECT source_id, count(*) AS n, min(source_row) AS first_row, any_value(cost_raw) AS example
+    bad = ws.rows("""SELECT source_id, count(*) AS n, min(source_row) AS first_row,
+                            arg_min_null(cost_raw, source_row) AS example
                      FROM items WHERE cost_parse_error GROUP BY 1 ORDER BY 1""")
     names = {s.file.source_id: _src_name(s) for s in ws.sources}
     if bad:
         for b in bad:
+            example = repr(b["example"][:40]) if b["example"] is not None else "blank"
             add(CheckResult("CL-ING-005", "FAIL",
-                            f"{b['n']:,} cost value(s) are not plain decimals (first at data row {b['first_row']}, "
-                            f"e.g. {b['example'][:40]!r}). These rows are excluded from every total.",
+                            f"{b['n']:,} cost value(s) are missing, invalid, or out of range "
+                            f"(first at data row {b['first_row']}: {example}). These rows are excluded from totals.",
                             names[b["source_id"]],
                             "Re-export without spreadsheet formatting (no thousands separators, currency symbols "
                             "or locale decimal commas).", {"rows": b["n"], "first_row": b["first_row"]}))
@@ -232,15 +330,25 @@ def run_doctor(ws: Workspace) -> DoctorReport:
         add(CheckResult("CL-ING-006", "PASS", "Every row has a usage date and billing period."))
 
     precise = ws.scalar(r"""SELECT count(*) FROM items
-                            WHERE regexp_matches(cost_raw, '^[+-]?[0-9]*\.[0-9]{13,}$')""")
-    add(CheckResult("CL-ING-007", "INFO" if precise else "PASS",
-                    f"{precise:,} cost values carry more than 12 decimal places and were rounded at the 12th."
-                    if precise else "No cost value exceeds 12 decimal places."))
+                            WHERE regexp_matches(cost_raw, '^[+-]?[0-9]*\.[0-9]{12}[0-9]*[1-9][0-9]*$')""")
+    add(CheckResult("CL-ING-007", "FAIL" if precise else "PASS",
+                    f"{precise:,} cost values have nonzero digits beyond 12 decimal places and cannot be totaled."
+                    if precise else "No plain decimal cost exceeds the supported fractional precision."))
+
+    precision = ws.rows("""SELECT source_id, billed_precision, count(*) AS n FROM items
+                           WHERE billed_precision <> 'decimal' GROUP BY ALL ORDER BY ALL""")
+    for row in precision:
+        coarse = row["billed_precision"] == "cent_resolution_lost"
+        detail = ("cannot resolve individual cents" if coarse else "can only be compared at source precision")
+        add(CheckResult("CL-ING-007", "FAIL" if coarse else "WARN",
+                        f"{row['n']:,} Parquet floating-point amount(s) {detail}.", names[row["source_id"]],
+                        "Request a decimal or text billing export."))
 
     issues = [(s, i) for s in ws.sources for i in s.header_issues]
     if issues:
-        for s, i in issues:
-            add(CheckResult("CL-ING-008", "WARN", i, _src_name(s), "Rename or drop one of the columns."))
+        for source, issue in issues:
+            status = "FAIL" if any(_invoice_column_collisions(source)) else "WARN"
+            add(CheckResult("CL-ING-008", status, issue, _src_name(source), "Rename or drop one of the columns."))
     else:
         add(CheckResult("CL-ING-008", "PASS", "Column names are unambiguous."))
 
@@ -318,30 +426,9 @@ def run_doctor(ws: Workspace) -> DoctorReport:
     else:
         add(CheckResult("CL-ACC-005", "INFO", "Only usage charges present (no tax, credit, refund or fee rows)."))
 
-    # Identical line items in different files: overlapping deliveries. When at least half of a file
-    # reappears elsewhere, it is a duplicated delivery and totals are wrong -> FAIL.
-    overlap = ws.rows("""
-        WITH k AS (
-          SELECT source_id, provider,
-                 hash(provider, billing_account_id, sub_account_id, resource_id, sku, sku_detail, charge_raw,
-                      charge_start, charge_end, cost, usage_quantity, invoice_id, cost_basis, region) AS h
-          FROM valid),
-        c AS (SELECT h, count(DISTINCT source_id) AS ns FROM k GROUP BY h)
-        SELECT k.source_id, any_value(provider) AS provider, count(*) AS n,
-               count(*) FILTER (WHERE ns > 1) AS dup, count(DISTINCT h) FILTER (WHERE ns > 1) AS keys
-        FROM k JOIN c USING (h) GROUP BY 1 HAVING count(*) FILTER (WHERE ns > 1) > 0 ORDER BY 1""")
-    if overlap:
-        for r in overlap:
-            share = r["dup"] / r["n"]
-            status = "FAIL" if share >= 0.5 else "WARN"
-            add(CheckResult("CL-ACC-006", status,
-                            f"{r['dup']:,} of {r['n']:,} rows ({share:.0%}) also appear identically in another file."
-                            + (" This file duplicates another delivery; totals count it twice."
-                               if status == "FAIL" else " Overlapping deliveries double count."),
-                            names[r["source_id"]], "Keep only the latest delivery for each billing period.",
-                            {"duplicated_rows": r["dup"], "duplicated_line_items": r["keys"], "rows": r["n"]}))
-    else:
-        add(CheckResult("CL-ACC-006", "PASS", "No line item appears in more than one file."))
+    overlap = overlap_checks(ws)
+    out.extend(overlap or [CheckResult("CL-ACC-006", "PASS",
+                                       "No selected accounting signature overlaps across deliveries.")])
 
     principal = ws.rows("""SELECT provider, billing_account_id, cost_basis,
                                   list(DISTINCT billing_period ORDER BY billing_period) AS periods
@@ -530,45 +617,24 @@ def run_doctor(ws: Workspace) -> DoctorReport:
     return DoctorReport(out)
 
 
-def _manifest_checks(ws: Workspace, add) -> None:
+def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add) -> None:
     """Completeness and staleness of manifest-described deliveries.
 
     Match each object key to one relative path inside the manifest's delivery.
     A flattened download can satisfy a key only when its basename is unique.
     """
-    manifests = ws.discovery.manifests
     if not manifests:
         add(CheckResult("CL-ING-003", "INFO",
                         "No provider manifest supplied, so delivery completeness cannot be verified.",
                         remediation="Include the export's manifest JSON alongside the data files."))
         add(CheckResult("CL-ING-004", "SKIP", "No manifest row counts to compare."))
         return
-    sources = list(ws.sources)
     claimed: dict[int, list] = defaultdict(list)
+    by_id = {s.file.source_id: s for s in sources}
     for m in manifests:
         scope = m.path.name
-        local = defaultdict(list)
-        for s in sources:
-            if m.path.parent in s.file.path.parents:
-                local[s.file.path.name].append(s)
-        matched = {}
-        missing = []
-        basename_counts = Counter(m.files)
-        for key in m.keys:
-            name = key.rsplit("/", 1)[-1]
-            matches = []
-            for s in local[name]:
-                rel = s.file.path.relative_to(m.path.parent).as_posix()
-                if rel == name:
-                    # Allow a flattened download only for a unique basename.
-                    if basename_counts[name] == 1:
-                        matches.append(s)
-                elif key == rel or key.endswith("/" + rel):
-                    matches.append(s)
-            if len(matches) == 1 and key not in matched:
-                matched[key] = matches[0]
-            else:
-                missing.append(key)
+        partitions, missing = m.match_partitions(s.file for s in sources)
+        matched = {key: by_id[part.source_id] for key, part in partitions.items()}
         listed = list(matched.values())
         for s in listed:
             claimed[s.file.source_id].append(m)
@@ -602,23 +668,22 @@ def _manifest_checks(ws: Workspace, add) -> None:
         for s in sources:
             if s.file.source_id in claimed:
                 continue
-            if root in s.file.path.parents:
+            if any(root in path.parents for path in s.file.paths):
                 stale.append((m, s))
     for m, s in stale:
         add(CheckResult("CL-ING-003", "FAIL",
                         f"{s.file.path.parent.name}/{s.file.path.name} sits inside the delivery folder of "
-                        f"{m.path.name} but is not listed in it: it belongs to an older delivery and double counts.",
-                        s.file.display_name, "Delete files not listed in the current manifest, or pass only the "
-                        "files the manifest lists."))
+                        f"{m.path.name} but is not listed in it. It could overlap this delivery.",
+                        s.file.display_name, "Supply only the manifest and matching partitions for this delivery."))
 
     # Two complete deliveries of the same export and period.
     groups: dict[tuple, list] = defaultdict(list)
     for m in manifests:
         if m.kind != "unknown" and m.billing_period and any(m in claimed[i] for i in claimed):
-            groups[(m.kind, m.identity, m.billing_period, str(m.path.parent.parent))].append(m)
-    for (kind, _ident, period, _root), ms in groups.items():
+            groups[(m.kind, m.identity, m.billing_period, m.cost_basis, str(m.path.parent.parent))].append(m)
+    for (kind, _ident, period, _basis, _root), ms in groups.items():
         if len(ms) > 1:
             add(CheckResult("CL-ING-003", "FAIL",
                             f"{len(ms)} deliveries of the same {kind} export for {period} are present "
-                            f"({', '.join(str(x.path.parent.name) for x in ms[:4])}); every row would be counted "
-                            f"{len(ms)} times.", period, "Keep only the latest delivery (newest manifest)."))
+                            f"({', '.join(str(x.path.parent.name) for x in ms[:4])}). Their data may overlap.",
+                            period, "Keep only the intended delivery and its manifest."))

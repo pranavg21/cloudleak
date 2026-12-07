@@ -226,7 +226,7 @@ def compute(ws: Workspace, base: str, current: str, *, top: int = 12,
     rows = ws.rows(f"""
         SELECT currency, cost_basis, billing_period AS p, provider, billing_account_id, sub_account_id,
                any_value(sub_account_name) AS sub_account_name,
-               COALESCE(service, '(no service)') AS service, COALESCE(sku, '(no sku)') AS sku,
+               service, sku,
                usage_unit AS unit, charge_category AS cat, any_value(service_category) AS service_category,
                sum(gross_cost) AS gross, sum(cost - gross_cost) AS embedded, sum(cost) AS cost,
                sum(usage_quantity) AS qty, count(usage_quantity) = count(*) AS qty_complete,
@@ -276,6 +276,8 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
     for key in sorted(set(b) | set(c), key=lambda k: tuple(str(x) for x in k)):
         rb, rc = b.get(key), c.get(key)
         provider, billing_account, sub_account, service, sku, unit, cat = key
+        service = service or "(no service)"
+        sku = sku or "(no sku)"
         label = f"{service} / {sku}"
         g1 = rb["gross"] if rb else ZERO
         g2 = rc["gross"] if rc else ZERO
