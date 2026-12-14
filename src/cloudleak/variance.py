@@ -294,6 +294,8 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
         label = f"{service} / {sku}"
         g1 = rb["gross"] if rb else ZERO
         g2 = rc["gross"] if rc else ZERO
+        base_qty = rb["qty"] if rb and rb["qty_complete"] else None
+        current_qty = rc["qty"] if rc and rc["qty_complete"] else None
         e1 = rb["embedded"] if rb else ZERO
         e2 = rc["embedded"] if rc else ZERO
         if (key[0], key[1]) in gap_scopes:
@@ -307,7 +309,7 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
                 "charge_category": cat, "service_category": ref["service_category"],
                 "base_cost": rb["cost"] if rb else ZERO, "current_cost": rc["cost"] if rc else ZERO,
                 "delta": amount, "volume_effect": None, "rate_effect": None,
-                "base_quantity": rb["qty"] if rb else None, "current_quantity": rc["qty"] if rc else None,
+                "base_quantity": base_qty, "current_quantity": current_qty,
                 "driver": "coverage", "owner_routing": owner_routing(ref["tags"], sub_account, ref["sub_account_name"]),
             })
             continue
@@ -349,7 +351,7 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
             "base_cost": rb["cost"] if rb else ZERO, "current_cost": rc["cost"] if rc else ZERO,
             "delta": (rc["cost"] if rc else ZERO) - (rb["cost"] if rb else ZERO),
             "volume_effect": parts.get("volume"), "rate_effect": parts.get("rate"),
-            "base_quantity": rb["qty"] if rb else None, "current_quantity": rc["qty"] if rc else None,
+            "base_quantity": base_qty, "current_quantity": current_qty,
             "driver": driver, "credit_effect": e2 - e1,
             "owner_routing": owner_routing(ref["tags"], sub_account, ref["sub_account_name"]),
         })

@@ -67,3 +67,16 @@ Line references use d3db102. Each new regression was run against the unfixed pat
 | 11 | Medium · doctor.py:534–541 | A February GCP invoice with $10 January usage and $20 March usage reported $30 used earlier. | Group and label earlier and later usage independently. Keep February as the invoice month. test_doctor_usage_timing.py. |
 | 12 | Medium · render/formats.py:255–266 | A vertical tab in a payer ID produced exit 0 and malformed JUnit XML. Control characters in messages and remediation had the same effect. | Encode XML 1.0 forbidden characters as visible escapes after markup generation. Both test_junit_controls.py cases parse the result. |
 | 13 | Medium · scripts/benchmark.py:54 | Writing one synthetic row under Ann's results raised an unterminated string literal from COPY. | Use the existing SQL string quoting helper. test_benchmark_path.py passed on both supported DuckDB endpoints tested and both benchmark subprocesses returned 0. |
+| 14 | High · variance.py:233,301,343 | A $14 group with one known quantity of 2 and one missing quantity was correctly classified as unquantified but still showed 2 as the total. Same failure for a coverage gap. | Gate both reported quantities on completeness and retain the known opposite side. Both test_variance_partial_quantity.py cases passed. |
+
+## Confirmed and pending a product decision
+
+Critical · redact.py:457–463, engine.py:213–240, reconcile.py:182,224–225,277.
+Redacting Parquet to a text CSV removes the binary precision evidence used in invoice reconciliation.
+On a synthetic AWS export with DOUBLE 10.01, the original said not_conclusive, but the CSV said match.
+For 9007199254740993 stored as DOUBLE 9007199254740992, comparison to 9007199254740992 returned
+exit 2 on the original and match on the shared CSV. The expected outcome is never stronger than
+the source. The reproduction is file-parquet.py in the evidence archive. Until resolved, run invoice
+comparisons on the original export. Approval requested to reject floating-point billed values and
+credits before redaction publishes anything. A versioned precision marker would require a format
+decision. No change to accepted Parquet input or the bundle format was made for this issue.
