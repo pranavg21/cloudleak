@@ -207,6 +207,9 @@ def cmd_reconcile(args) -> int:
         reconciliation_findings,
     )
 
+    provider = args.provider.strip().lower() if args.provider is not None else None
+    if provider == "":
+        raise InputError("--provider cannot be blank")
     if args.invoices:
         if any((args.total is not None, args.currency, args.invoice_id, args.period, args.provider,
                 args.issuer, args.billing_account)):
@@ -216,7 +219,7 @@ def cmd_reconcile(args) -> int:
         if args.total is None or not args.currency:
             raise InputError("give --total and --currency (with --invoice-id or --period), or --invoices FILE")
         exps = [Expectation(parse_amount(args.total, "--total"), args.currency, args.invoice_id, args.period,
-                            args.provider, issuer=args.issuer, billing_account=args.billing_account)]
+                            provider, issuer=args.issuer, billing_account=args.billing_account)]
     tol = parse_amount(args.tolerance, "--tolerance")
     if tol < 0:
         raise InputError("--tolerance cannot be negative")
