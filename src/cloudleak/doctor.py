@@ -468,23 +468,22 @@ def run_doctor(ws: Workspace) -> DoctorReport:
             }.get(m.provider, "Include the resource identifier column in the export.")
             add(CheckResult("CL-DQ-001", "WARN", "No resource ID column: resource-level findings are impossible.",
                             _src_name(s), hint))
-    cov = ws.rows("""SELECT provider, currency, sum(cost) AS total,
+    cov = ws.rows("""SELECT provider, currency, cost_basis, sum(cost) AS total,
                             sum(cost) FILTER (WHERE resource_id IS NOT NULL) AS with_id,
                             sum(cost) FILTER (WHERE tags IS NOT NULL) AS tagged
                      FROM valid WHERE charge_category = 'usage' AND cost > 0 GROUP BY ALL ORDER BY ALL""")
     for r in cov:
+        scope = f"{r['provider']} {r['currency']} ({r['cost_basis']})"
         total = r["total"] or Decimal(0)
         with_id = r["with_id"] or Decimal(0)
         add(CheckResult("CL-DQ-001", "INFO", f"{pct(with_id, total)} of positive usage cost carries a resource ID.",
-                        f"{r['provider']} {r['currency']}",
-                        metrics={"share": pct(with_id, total)}))
+                        scope, metrics={"share": pct(with_id, total)}))
         tagged = r["tagged"] or Decimal(0)
         share = (tagged / total) if total else Decimal(0)
         status = "WARN" if share < Decimal("0.5") else "PASS"
         add(CheckResult("CL-DQ-002", status,
                         f"{pct(tagged, total)} of positive usage cost carries any tag or label "
-                        f"({display(total - tagged, r['currency'])} untagged).",
-                        f"{r['provider']} {r['currency']}",
+                        f"({display(total - tagged, r['currency'])} untagged).", scope,
                         {"aws": "Activate cost allocation tags in the Billing console; tags only appear in exports "
                                 "after activation and are not backfilled.",
                          "gcp": "Apply labels to projects and resources; project labels can stand in for owners.",
@@ -550,20 +549,22 @@ def run_doctor(ws: Workspace) -> DoctorReport:
                             "discounts are represented differently between the two shapes; compare totals, "
                             "not credit lines, across them.", "gcp"))
 
-    neg = ws.rows("""SELECT provider, currency, count(*) AS n, sum(cost) AS amount FROM valid
+    neg = ws.rows("""SELECT provider, currency, cost_basis, count(*) AS n, sum(cost) AS amount FROM valid
                      WHERE charge_category = 'usage' AND cost < 0 GROUP BY ALL ORDER BY ALL""")
     for r in neg:
         add(CheckResult("CL-DQ-008", "INFO", f"{r['n']:,} negative usage rows totalling "
                         f"{display(r['amount'], r['currency'])} (corrections). Kept; they reduce totals.",
-                        r["provider"]))
+                        f"{r['provider']} {r['currency']} ({r['cost_basis']})"))
 
-    unk = ws.rows("""SELECT provider, charge_raw, count(*) AS n, sum(cost) AS amount FROM valid
-                     WHERE charge_category = 'unknown' GROUP BY ALL ORDER BY amount DESC""")
+    unk = ws.rows("""SELECT provider, currency, cost_basis, charge_raw, count(*) AS n, sum(cost) AS amount
+                     FROM valid WHERE charge_category = 'unknown' GROUP BY ALL
+                     ORDER BY amount DESC, provider, currency, cost_basis, charge_raw""")
     if unk:
         for r in unk[:20]:
             add(CheckResult("CL-DQ-009", "WARN",
                             f"Unrecognized charge type {r['charge_raw']!r}: {r['n']:,} rows, "
-                            f"{display(r['amount'])}. Counted in totals as 'unknown'.", r["provider"],
+                            f"{display(r['amount'], r['currency'])}. Counted in totals as 'unknown'.",
+                            f"{r['provider']} {r['currency']} ({r['cost_basis']})",
                             "Open an issue naming the charge type (no data rows) so it can be mapped."))
     else:
         add(CheckResult("CL-DQ-009", "PASS", "Every charge type is recognized."))
