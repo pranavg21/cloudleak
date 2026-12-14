@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.sax.saxutils import escape as xml_escape
 
 from cloudleak.analysis import totals_finality
-from cloudleak.money import display
+from cloudleak.money import display, display_exact
 
 NUMERIC = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "INFO": 2, "PASS": 3, "SKIP": 4}
@@ -151,7 +151,7 @@ def markdown(report: dict) -> str:
     for br in report.get("variance") or []:
         out += ["", f"## {br['base_period']} → {br['current_period']} ({br['currency']}, {br['cost_basis']})", "",
                 md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
-        out += [f"| {b['label']} | {display(D(b['amount']), br['currency'])} |" for b in br["bridge"]
+        out += [f"| {b['label']} | {display_exact(D(b['amount']), br['currency'])} |" for b in br["bridge"]
                 if D(b["amount"]) != 0]
     sig = [f for f in report["findings"] if f["classification"] == "billing_signature_candidate"]
     out += ["", "## Billing-signature findings (Level 2)", "",

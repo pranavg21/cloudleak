@@ -3,7 +3,7 @@
 The connection is locked down before any file is read:
 
 * extension auto-install and auto-load are off (no network fetches),
-* file access is restricted to the input directories and the spill directory,
+* file access is restricted to the selected inputs and the spill directory,
 * DuckDB limits its managed buffers and spills eligible queries to a temporary directory,
 * the session time zone is UTC, so no laptop time zone shifts a period,
 * configuration is locked once loading finishes.
@@ -149,6 +149,11 @@ class LoadedSource:
         }
 
 
+def _literal_path(path: Path) -> str:
+    # Both DuckDB readers apply glob expansion even to a single quoted filename.
+    return path.as_posix().replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+
+
 def _read_header(src: SourceFile) -> tuple[list[str], str]:
     """Parse the header row in Python and pick the delimiter that splits it into the most fields.
 
@@ -279,8 +284,11 @@ class Workspace:
             cleanup.pop_all()
 
     def _initialize(self, spill: Path, allow_unknown: bool, independent_paths: list[str | os.PathLike]) -> None:
-        allowed = sorted({str(r) for r in self.discovery.roots} | {str(spill)})
-        self.con.execute(f"SET allowed_directories = [{', '.join(sql_str(a) for a in allowed)}]")
+        # DuckDB checks both the pattern before expansion and the resulting file.
+        allowed = sorted({name for src in self.discovery.files
+                          for name in (str(src.path), src.path.as_posix(), _literal_path(src.path))})
+        self.con.execute(f"SET allowed_paths = [{', '.join(sql_str(a) for a in allowed)}]")
+        self.con.execute(f"SET allowed_directories = [{sql_str(str(spill))}]")
         self.con.execute("SET enable_external_access = false")
         self.con.execute("SET TimeZone = 'UTC'")
         for macro in MACROS:
@@ -311,7 +319,7 @@ class Workspace:
     # -- loading -----------------------------------------------------------
     def _load(self, src: SourceFile, manifest_bases: set[str]) -> LoadedSource:
         table = f"raw_{src.source_id:04d}"
-        path = sql_str(str(src.path))
+        path = sql_str(_literal_path(src.path))
         issues: list[str] = []
         try:
             if src.fmt == "parquet":

@@ -185,10 +185,10 @@ def _parse_manifest(path: Path) -> Manifest:
     def base(key: str) -> str:
         return key.rstrip("/").rsplit("/", 1)[-1]
 
-    def row_count(record: dict) -> int | None:
-        count = record.get("dataRowCount")
+    def manifest_count(record: dict, field: str) -> int | None:
+        count = record.get(field)
         if count is not None and (type(count) is not int or count < 0):
-            raise InputError(f"{path.name}: dataRowCount must be a nonnegative integer")
+            raise InputError(f"{path.name}: {field} must be a nonnegative integer")
         return count
 
     # AWS legacy CUR uses reportKeys and AWS Data Exports uses dataFiles.
@@ -216,6 +216,10 @@ def _parse_manifest(path: Path) -> Manifest:
     if "blobs" in doc:
         if not isinstance(doc["blobs"], list):
             raise InputError(f"{path.name}: manifest blobs must be an array")
+        declared = manifest_count(doc, "blobCount")
+        if declared is not None and declared != len(doc["blobs"]):
+            raise InputError(f"{path.name}: blobCount declares {declared} partitions but lists {len(doc['blobs'])}",
+                             hint="Download the complete manifest and all matching partitions from one export run.")
         files, counts, keys = [], {}, []
         for blob in doc["blobs"]:
             if not isinstance(blob, dict) or not isinstance(blob.get("blobName"), str) or not blob["blobName"]:
@@ -223,7 +227,7 @@ def _parse_manifest(path: Path) -> Manifest:
             keys.append(blob["blobName"])
             name = base(blob["blobName"])
             files.append(name)
-            count = row_count(blob)
+            count = manifest_count(blob, "dataRowCount")
             if count is not None:
                 counts[blob["blobName"]] = count
         cfg = doc.get("exportConfig") or {}
@@ -238,7 +242,7 @@ def _parse_manifest(path: Path) -> Manifest:
         return Manifest(
             path, "azure_cost_export", sha, files, counts, keys=keys, identity=ident,
             billing_period=_yyyymm(period),
-            declared_rows=row_count(doc), cost_basis=basis,
+            declared_rows=manifest_count(doc, "dataRowCount"), cost_basis=basis,
         )
     return Manifest(path, "unknown", sha)
 

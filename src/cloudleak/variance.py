@@ -29,11 +29,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from cloudleak.analysis import days_in, owner_routing, period_statuses
+from cloudleak.analysis import days_in, missing_label, owner_routing, period_statuses
 from cloudleak.engine import Workspace
 from cloudleak.errors import InputError
 from cloudleak.findings import Finding
-from cloudleak.money import SCALE, ZERO, display, fmt, money_context
+from cloudleak.money import SCALE, ZERO, display_exact, fmt, money_context
 
 QUANT = Decimal(1).scaleb(-SCALE)
 BUCKETS = ("coverage", "new", "discontinued", "volume", "rate", "unquantified", "credits", "tax", "purchases",
@@ -120,40 +120,40 @@ class Bridge:
             lead = ""
             if self.gaps:
                 lead = (f"NOT COMPARABLE AS-IS: {'; '.join(self.gaps)}. "
-                        f"{display(self.buckets.get('coverage', 0), cur)} of the difference comes from data "
+                        f"{display_exact(self.buckets.get('coverage', ZERO), cur)} of the difference comes from data "
                         "missing in one period, not from a change in spend. ")
-            return lead + (f"Selected {self.cost_basis} rows total {display(self.base_total, cur)} in "
-                           f"{self.base_period} and {display(self.current_total, cur)} in {self.current_period}. "
+            return lead + (f"Selected {self.cost_basis} rows total {display_exact(self.base_total, cur)} in "
+                           f"{self.base_period} and {display_exact(self.current_total, cur)} in {self.current_period}. "
                            + " ".join(self.notes))
         direction = "rose" if self.delta > 0 else "fell" if self.delta < 0 else "was unchanged"
         pc = self.pct_change()
         pct_text = ""
-        if pc is not None:
+        if pc is not None and (Decimal(pc) or self.delta == 0):
             pct_text = f", {'+' if not pc.startswith('-') else ''}{pc}%"
             if not self.comparable_days:
                 pct_text += " per day"
         lines = []
         if self.buckets.get("coverage"):
             lines.append(f"NOT COMPARABLE AS-IS: {'; '.join(self.gaps)}. "
-                         f"{display(self.buckets['coverage'], cur)} of the change comes from data missing in one "
+                         f"{display_exact(self.buckets['coverage'], cur)} of the change comes from data missing in one "
                          "period, not from a change in spend.")
         lines += [
-            f"{self.cost_basis.capitalize()} spend {direction} from {display(self.base_total, cur)} in "
-            f"{self.base_period} to {display(self.current_total, cur)} in {self.current_period} "
-            f"({'+' if self.delta >= 0 else ''}{display(self.delta, cur)}{pct_text})."
+            f"{self.cost_basis.capitalize()} spend {direction} from {display_exact(self.base_total, cur)} in "
+            f"{self.base_period} to {display_exact(self.current_total, cur)} in {self.current_period} "
+            f"({'+' if self.delta >= 0 else ''}{display_exact(self.delta, cur)}{pct_text})."
         ]
         movers = sorted(((k, v) for k, v in self.buckets.items() if v != 0), key=lambda kv: -abs(kv[1]))
         if movers:
-            parts = [f"{BUCKET_LABELS[k].lower()} {'+' if v > 0 else ''}{display(v, cur)}" for k, v in movers[:4]]
+            parts = [f"{BUCKET_LABELS[k].lower()} {'+' if v > 0 else ''}{display_exact(v, cur)}" for k, v in movers[:4]]
             lines.append("The change breaks down into " + ", ".join(parts) + ".")
         ups = [s for s in self.services if s["delta"] > 0][:3]
         if ups:
             lines.append("Largest increases: " + ", ".join(
-                f"{s['service']} (+{display(s['delta'], cur)})" for s in ups) + ".")
+                f"{s['service']} (+{display_exact(s['delta'], cur)})" for s in ups) + ".")
         downs = [s for s in sorted(self.services, key=lambda x: x["delta"]) if s["delta"] < 0][:2]
         if downs:
             lines.append("Largest decreases: " + ", ".join(
-                f"{s['service']} ({display(s['delta'], cur)})" for s in downs) + ".")
+                f"{s['service']} ({display_exact(s['delta'], cur)})" for s in downs) + ".")
         if not self.comparable_days and self.base_days and self.current_days:
             lines.append(f"The periods cover {self.base_days} and {self.current_days} days; percentages are per "
                          "day. Amounts use the selected cost basis.")
@@ -165,7 +165,8 @@ def principal_periods(ws: Workspace, source_ids: list[int] | None = None) -> lis
     where = ""
     if source_ids is not None:
         where = f"AND source_id IN ({', '.join(str(int(i)) for i in source_ids) or 'NULL'})"
-    rows = ws.rows(f"""SELECT billing_period FROM valid
+    # Infer the requested months before rejecting malformed costs in the selected scope.
+    rows = ws.rows(f"""SELECT billing_period FROM items
                        WHERE billing_period IS NOT NULL AND strftime(charge_date, '%Y-%m') = billing_period {where}
                        GROUP BY 1 ORDER BY 1""")
     return [r["billing_period"] for r in rows]
@@ -273,11 +274,14 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
     gap_scopes = scopes_b ^ scopes_c
     gaps = sorted(f"{p} {a or '(no billing account)'} has no rows in "
                   f"{current if (p, a) in scopes_b else base}" for p, a in gap_scopes)
-    for key in sorted(set(b) | set(c), key=lambda k: tuple(str(x) for x in k)):
+    keys = set(b) | set(c)
+    no_service = missing_label({k[3] for k in keys}, "(no service)")
+    no_sku = missing_label({k[4] for k in keys}, "(no sku)")
+    for key in sorted(keys, key=lambda k: tuple(str(x) for x in k)):
         rb, rc = b.get(key), c.get(key)
         provider, billing_account, sub_account, service, sku, unit, cat = key
-        service = service or "(no service)"
-        sku = sku or "(no sku)"
+        service = service or no_service
+        sku = sku or no_sku
         label = f"{service} / {sku}"
         g1 = rb["gross"] if rb else ZERO
         g2 = rc["gross"] if rc else ZERO
@@ -325,6 +329,9 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
         if not any(parts.values()) and e1 == e2:
             continue
         ref = rc or rb
+        driver = next(iter(parts)) if len(parts) == 1 else "volume_and_rate"
+        if e1 != e2:
+            driver = driver + "_with_credits" if any(parts.values()) else "credits"
         key_changes.append({
             "provider": provider, "billing_account_id": billing_account, "sub_account_id": sub_account,
             "sub_account_name": ref["sub_account_name"],
@@ -334,7 +341,7 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
             "delta": (rc["cost"] if rc else ZERO) - (rb["cost"] if rb else ZERO),
             "volume_effect": parts.get("volume"), "rate_effect": parts.get("rate"),
             "base_quantity": rb["qty"] if rb else None, "current_quantity": rc["qty"] if rc else None,
-            "driver": next(iter(parts)) if len(parts) == 1 else "volume_and_rate",
+            "driver": driver, "credit_effect": e2 - e1,
             "owner_routing": owner_routing(ref["tags"], sub_account, ref["sub_account_name"]),
         })
 
@@ -343,12 +350,13 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
         raise AssertionError(f"bridge does not close: {explained} vs {cur_total - base_total}")
 
     def agg(field_name: str) -> list[dict]:
-        acc: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+        acc: dict[str | None, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
         for r in b.values():
-            acc[r[field_name] or "(none)"][0] += r["cost"]
+            acc[r[field_name]][0] += r["cost"]
         for r in c.values():
-            acc[r[field_name] or "(none)"][1] += r["cost"]
-        out = [{field_name: k, "base_cost": v[0], "current_cost": v[1], "delta": v[1] - v[0]}
+            acc[r[field_name]][1] += r["cost"]
+        missing = missing_label(acc)
+        out = [{field_name: missing if k is None else k, "base_cost": v[0], "current_cost": v[1], "delta": v[1] - v[0]}
                for k, v in acc.items()]
         return sorted(out, key=lambda x: (-abs(x["delta"]), x[field_name]))
 
@@ -401,16 +409,21 @@ def variance_findings(bridges: list[Bridge], *, statuses_lookup: dict | None = N
             if abs(ch["delta"]) < floor or ch["charge_category"] != "usage":
                 continue
             sign = "+" if ch["delta"] > 0 else ""
+            driver = ch["driver"].removesuffix("_with_credits")
             explain = {"new": "new this period", "discontinued": "absent from the selected current rows",
-                       "volume_and_rate": f"volume {display(ch['volume_effect'])}, rate {display(ch['rate_effect'])}",
+                       "volume_and_rate": (f"volume {display_exact(ch['volume_effect'])}, "
+                                           f"rate {display_exact(ch['rate_effect'])}"),
                        "volume": "volume change", "rate": "unit rate change",
-                       "unquantified": "no usable quantity to split volume and rate"}.get(ch["driver"], ch["driver"])
+                       "unquantified": "no usable quantity to split volume and rate"}.get(driver, driver)
+            if ch.get("credit_effect"):
+                credit = f"credits {display_exact(ch['credit_effect'])}"
+                explain = credit if driver == "credits" else f"{explain}, {credit}"
             out.append(Finding(
                 rule_id="CL-VAR-001",
                 title="Month-over-month variance driver",
                 summary=(f"{ch['service']} / {ch['sku']} on {ch['sub_account_name'] or ch['sub_account_id'] or 'n/a'}:"
-                         f" {sign}{display(ch['delta'], br.currency)} from {br.base_period} to {br.current_period}"
-                         f" ({explain})."),
+                         f" {sign}{display_exact(ch['delta'], br.currency)} from {br.base_period} "
+                         f"to {br.current_period} ({explain})."),
                 classification="variance_driver", evidence_level="L1",
                 severity="medium" if abs(ch["delta"]) >= abs(br.base_total) * Decimal("0.05") else "low",
                 provider=ch["provider"], currency=br.currency, billing_period=br.current_period,
@@ -421,7 +434,8 @@ def variance_findings(bridges: list[Bridge], *, statuses_lookup: dict | None = N
                 details={"key": f"{ch['service']}|{ch['sku']}|{ch['unit']}|{br.base_period}",
                          "base_period": br.base_period, "base_cost": ch["base_cost"], "delta": ch["delta"],
                          "volume_effect": ch["volume_effect"], "rate_effect": ch["rate_effect"],
-                         "driver": ch["driver"], "sku": ch["sku"], "service_category": ch["service_category"]},
+                         "driver": ch["driver"], "credit_effect": ch.get("credit_effect"),
+                         "sku": ch["sku"], "service_category": ch["service_category"]},
             ))
             if len([f for f in out if f.currency == br.currency and f.cost_basis == br.cost_basis]) >= limit:
                 break

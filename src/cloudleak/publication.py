@@ -50,9 +50,11 @@ def _check_targets(destinations: list[Path], inputs: list[Path]) -> None:
     seen = set()
     for dest in destinations:
         try:
-            info = dest.stat()
+            info = dest.lstat()
         except FileNotFoundError:
             continue
+        if stat.S_ISLNK(info.st_mode):
+            raise InputError(f"refusing to overwrite input or other file through a report symlink: {dest}")
         if not stat.S_ISREG(info.st_mode):
             raise InputError(f"{dest}: expected a regular report file")
         identity = (info.st_dev, info.st_ino)
@@ -66,7 +68,9 @@ def _check_targets(destinations: list[Path], inputs: list[Path]) -> None:
 def publish_reports(paths: list[str], inputs: list[Path], render: Callable[[str], str]) -> None:
     if not paths:
         return
-    destinations = [Path(p).expanduser().resolve() for p in paths]
+    # Canonicalize lock directories, but retain the leaf for lstat under the lock.
+    expanded = [Path(p).expanduser() for p in paths]
+    destinations = [p.parent.resolve() / p.name for p in expanded]
     if len(set(destinations)) != len(destinations):
         raise InputError("multiple report paths refer to the same destination")
     if any(parent in destinations for dest in destinations for parent in dest.parents):

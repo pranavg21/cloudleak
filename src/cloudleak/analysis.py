@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import json
+from collections.abc import Container
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -142,6 +143,16 @@ def totals(ws: Workspace, *, where: str = "TRUE") -> list[dict]:
     """)
 
 
+def missing_label(keys: Container, default: str = "(none)") -> str:
+    """Choose a display label distinct from every real dimension value."""
+    label = default
+    suffix = 1
+    while label in keys:
+        suffix += 1
+        label = f"{default} [{suffix}]"
+    return label
+
+
 def breakdown(ws: Workspace, dim: str, *, limit: int = 15, where: str = "TRUE") -> list[dict]:
     """Top-N spend by a canonical dimension, per currency and basis, with an 'all others' row."""
     allowed = {"service", "service_category", "sub_account_id", "region", "provider", "charge_category", "sku"}
@@ -149,18 +160,28 @@ def breakdown(ws: Workspace, dim: str, *, limit: int = 15, where: str = "TRUE") 
         raise ValueError(dim)
     rows = ws.rows(f"""
         WITH g AS (
-          SELECT currency, cost_basis, COALESCE(CAST({dim} AS VARCHAR), '(none)') AS key,
-                 any_value(provider) AS provider, sum(cost) AS cost, count(*) AS rows
+          SELECT currency, cost_basis, CAST({dim} AS VARCHAR) AS key,
+                 CASE WHEN min(provider) = max(provider) THEN min(provider) END AS provider,
+                 sum(cost) AS cost, count(*) AS rows
           FROM valid WHERE {where} GROUP BY ALL
         ), r AS (
           SELECT *, row_number() OVER (PARTITION BY currency, cost_basis ORDER BY cost DESC, key) AS rn FROM g
         )
         SELECT currency, cost_basis,
-               CASE WHEN rn <= {int(limit)} THEN key ELSE '(all others)' END AS key,
+               rn > {int(limit)} AS is_tail,
+               CASE WHEN rn <= {int(limit)} THEN key END AS key,
                CASE WHEN rn <= {int(limit)} THEN provider END AS provider,
                sum(cost) AS cost, sum(rows) AS rows, min(rn) AS rn
         FROM r GROUP BY ALL ORDER BY currency, cost_basis, min(rn)
     """)
+    keys = {row["key"] for row in rows}
+    missing = missing_label(keys)
+    others = missing_label(keys, "(all others)")
+    for row in rows:
+        if row.pop("is_tail"):
+            row["key"] = others
+        elif row["key"] is None:
+            row["key"] = missing
     return rows
 
 

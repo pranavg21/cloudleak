@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 
-from cloudleak.analysis import period_statuses
+from cloudleak.analysis import missing_label, period_statuses
 from cloudleak.engine import Workspace
 from cloudleak.money import ZERO, fmt, money_context
 
@@ -20,7 +20,7 @@ KEYS = ("provider", "billing_account_id", "billing_period", "currency", "cost_ba
 
 def _snapshot(ws: Workspace) -> dict:
     rows = ws.rows("""SELECT provider, billing_account_id, billing_period, currency, cost_basis, charge_category,
-                             COALESCE(service, '(none)') AS service, COALESCE(sub_account_id, '(none)') AS account,
+                             service, sub_account_id AS account,
                              sum(cost) AS cost, count(*) AS n, count(invoice_id) AS invoiced
                       FROM valid GROUP BY ALL""")
     data: dict[tuple, dict] = defaultdict(lambda: {"total": ZERO, "rows": 0, "invoiced": 0,
@@ -44,10 +44,13 @@ def _snapshot(ws: Workspace) -> dict:
 
 def _changes(before: dict, after: dict) -> list[dict]:
     out = []
-    for k in sorted(set(before) | set(after)):
+    keys = set(before) | set(after)
+    missing = missing_label(keys)
+    for k in keys:
         b, a = before.get(k, ZERO), after.get(k, ZERO)
         if a != b:
-            out.append({"item": k, "before": fmt(b), "after": fmt(a), "delta": fmt(a - b), "_d": a - b})
+            label = missing if k is None else k
+            out.append({"item": label, "before": fmt(b), "after": fmt(a), "delta": fmt(a - b), "_d": a - b})
     out.sort(key=lambda x: (-abs(x["_d"]), x["item"]))
     for x in out:
         del x["_d"]
