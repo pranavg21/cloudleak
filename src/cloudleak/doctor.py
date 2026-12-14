@@ -681,8 +681,8 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
     groups: dict[tuple, list] = defaultdict(list)
     for m in manifests:
         if m.kind != "unknown" and m.billing_period and any(m in claimed[i] for i in claimed):
-            groups[(m.kind, m.identity, m.billing_period, m.cost_basis, str(m.path.parent.parent))].append(m)
-    for (kind, _ident, period, _basis, _root), ms in groups.items():
+            groups[(m.kind, m.identity, m.billing_period, m.cost_basis)].append(m)
+    for (kind, _ident, period, _basis), ms in groups.items():
         if len(ms) > 1:
             add(CheckResult("CL-ING-003", "FAIL",
                             f"{len(ms)} deliveries of the same {kind} export for {period} are present "

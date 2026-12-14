@@ -191,6 +191,15 @@ def _parse_manifest(path: Path) -> Manifest:
             raise InputError(f"{path.name}: {field} must be a nonnegative integer")
         return count
 
+    def export_identity(scope: object, name: object, start: object = None) -> str:
+        # Known exports survive a move between local download roots. Keep
+        # the local discriminator for manifests missing a name or scope.
+        root = None if scope and name else str(path.parent.parent)
+        # Separate Azure daily windows, but keep month-to-date refreshes
+        # together even when the end date or run timestamp changes.
+        day = "".join(ch for ch in start if ch.isdigit())[:8] if isinstance(start, str) else ""
+        return json.dumps([scope, name, root, day], sort_keys=True)
+
     # AWS legacy CUR uses reportKeys and AWS Data Exports uses dataFiles.
     if "reportKeys" in doc or "dataFiles" in doc:
         key = "reportKeys" if "reportKeys" in doc else "dataFiles"
@@ -205,11 +214,14 @@ def _parse_manifest(path: Path) -> Manifest:
         if key == "reportKeys":
             kind = "aws_cur_legacy"
             cols = [f"{c.get('category')}/{c.get('name')}" for c in columns if isinstance(c, dict)]
-            ident = "|".join(str(doc.get(k, "")) for k in ("account", "reportName", "reportId"))
+            ident = export_identity(doc.get("account"), doc.get("reportName") or doc.get("reportId"))
         else:
             kind = "aws_data_exports"
             cols = [c["name"] for c in columns if isinstance(c, dict) and isinstance(c.get("name"), str)]
-            ident = "|".join(str(doc.get(k, "")) for k in ("account", "exportArn", "exportName", "reportName"))
+            if doc.get("exportArn"):
+                ident = export_identity("arn", doc["exportArn"])
+            else:
+                ident = export_identity(doc.get("account"), doc.get("exportName") or doc.get("reportName"))
         return Manifest(path, kind, sha, [base(k) for k in entries], billing_period=period, columns=cols,
                         keys=list(entries), identity=ident)
     # Azure Cost Management export manifest: blobs[] with dataRowCount
@@ -238,7 +250,9 @@ def _parse_manifest(path: Path) -> Manifest:
             period = run.get("startDate")
         export_type = cfg.get("type") if isinstance(cfg, dict) else None
         basis = {"actualcost": "billed", "amortizedcost": "amortized"}.get(str(export_type).lower())
-        ident = "|".join(str(cfg.get(k, "")) for k in ("exportName", "resourceId")) if isinstance(cfg, dict) else ""
+        scope = cfg.get("resourceId") if isinstance(cfg, dict) else None
+        export_name = cfg.get("exportName") if isinstance(cfg, dict) else None
+        ident = export_identity(scope, export_name, time_period.get("from") if isinstance(time_period, dict) else None)
         return Manifest(
             path, "azure_cost_export", sha, files, counts, keys=keys, identity=ident,
             billing_period=_yyyymm(period),
