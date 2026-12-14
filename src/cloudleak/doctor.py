@@ -84,8 +84,8 @@ CATALOG: list[CheckSpec] = [
               "amortized exports; de-duplicating would understate spend."),
     CheckSpec("CL-DQ-005", "Split cost allocation rows", "data_quality",
               "AWS split cost allocation columns are present; split costs must not be added to parent costs."),
-    CheckSpec("CL-DQ-006", "Late-arriving usage", "data_quality",
-              "GCP usage billed to a later invoice month than the month it was used in."),
+    CheckSpec("CL-DQ-006", "Usage outside the invoice month", "data_quality",
+              "GCP usage dated before or after the invoice month."),
     CheckSpec("CL-DQ-007", "Consistent GCP commitment schema", "data_quality",
               "GCP exports with and without consumption_model columns for one billing account."),
     CheckSpec("CL-DQ-008", "Negative usage rows", "data_quality",
@@ -531,13 +531,15 @@ def run_doctor(ws: Workspace) -> DoctorReport:
                             "split_line_item_* columns present. CloudLeak totals use line_item_unblended_cost only "
                             "and never add split costs on top of parent instance costs.", _src_name(s)))
 
-    late = ws.rows("""SELECT currency, billing_period, count(*) AS n, sum(cost) AS amount FROM valid
-                      WHERE provider = 'gcp' AND charge_date IS NOT NULL
-                        AND strftime(charge_date, '%Y-%m') <> billing_period
-                      GROUP BY ALL ORDER BY ALL""")
-    for r in late:
+    outside = ws.rows("""SELECT currency, billing_period, strftime(charge_date, '%Y-%m') < billing_period AS earlier,
+                                count(*) AS n, sum(cost) AS amount FROM valid
+                         WHERE provider = 'gcp' AND charge_date IS NOT NULL
+                           AND strftime(charge_date, '%Y-%m') <> billing_period
+                         GROUP BY ALL ORDER BY ALL""")
+    for r in outside:
+        when = "an earlier" if r["earlier"] else "a later"
         add(CheckResult("CL-DQ-006", "INFO",
-                        f"{r['n']:,} rows ({display(r['amount'], r['currency'])}) were used in an earlier month but "
+                        f"{r['n']:,} rows ({display(r['amount'], r['currency'])}) were used in {when} month but "
                         f"invoiced in {r['billing_period']}. CloudLeak assigns them to the invoice month.",
                         f"gcp {r['billing_period']}"))
     gcp_sources = [s for s in ws.recognized if s.mapping.provider == "gcp"]

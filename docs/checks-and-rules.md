@@ -25,7 +25,7 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 | `CL-DQ-003` | data_quality | Consistent tag keys | Tag keys that differ only by case or prefix (env, ENV, Environment) split ownership reports. |
 | `CL-DQ-004` | data_quality | Identical rows within a file | Rows identical in every column. Kept, because Azure documents them as legitimate in amortized exports; de-duplicating would understate spend. |
 | `CL-DQ-005` | data_quality | Split cost allocation rows | AWS split cost allocation columns are present; split costs must not be added to parent costs. |
-| `CL-DQ-006` | data_quality | Late-arriving usage | GCP usage billed to a later invoice month than the month it was used in. |
+| `CL-DQ-006` | data_quality | Usage outside the invoice month | GCP usage dated before or after the invoice month. |
 | `CL-DQ-007` | data_quality | Consistent GCP commitment schema | GCP exports with and without consumption_model columns for one billing account. |
 | `CL-DQ-008` | data_quality | Negative usage rows | Negative-cost usage rows (corrections) reduce totals; they are kept and counted. |
 | `CL-DQ-009` | data_quality | Recognized charge types | Charge or line-item types CloudLeak does not recognize are listed so they can be mapped. |
