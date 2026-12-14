@@ -14,7 +14,7 @@ CloudLeak reach the network or write outside its output paths are treated as sec
 | Control | How it is enforced |
 | --- | --- |
 | No network | CloudLeak makes no network calls. DuckDB extension auto-install and auto-load are disabled, so no extension is ever downloaded. No telemetry, no update checks. |
-| File access | The DuckDB session may read only the input directories and its own spill directory (`allowed_directories` + `enable_external_access=false`), and its configuration is locked after loading. |
+| File access | The DuckDB session may read only the selected inputs and its own spill directory (`allowed_paths` + `allowed_directories` + `enable_external_access=false`), and its configuration is locked after loading. |
 | No credentials | CloudLeak never asks for or uses cloud credentials. Verification commands are printed for a human to run; CloudLeak never runs them. |
 | Read-only guidance | Findings carry only read-only commands; a contract check rejects mutating verbs, and every value from an export is shell-quoted. |
 | Hostile input | Malformed, ragged, truncated or non-UTF files fail with exit 2 instead of being partially read. `.gz` inputs are stream-checked for truncation and for decompression ratios above 1000:1. Archives are not opened. |

@@ -13,7 +13,7 @@ import math
 import os
 import sys
 import traceback
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from cloudleak._version import __version__
@@ -54,7 +54,11 @@ def _render(kind: str, report: dict) -> str:
     if kind == "md":
         return formats.markdown(report)
     if kind == "csv":
-        return formats.reconciliation_csv(report) if "reconciliation" in report else formats.findings_csv(report)
+        if "reconciliation" in report:
+            return formats.reconciliation_csv(report)
+        if report["run"]["command"] == "variance":
+            return formats.variance_csv(report)
+        return formats.findings_csv(report)
     if kind == "sarif":
         return json.dumps(formats.sarif(report), indent=2, sort_keys=True) + "\n"
     if kind == "junit":
@@ -133,15 +137,21 @@ def cmd_audit(args) -> int:
     from cloudleak.doctor import run_doctor
     from cloudleak.render.formats import audit_text
     from cloudleak.rules import run_rules
+    try:
+        min_cost = Decimal(args.min_cost)
+    except InvalidOperation as exc:
+        raise InputError("--min-cost must be a finite, nonnegative amount") from exc
+    if not min_cost.is_finite() or min_cost < 0:
+        raise InputError("--min-cost must be a finite, nonnegative amount")
     with _workspace(args, args.paths) as ws:
         doc = run_doctor(ws)
-        findings = run_rules(ws, min_cost=Decimal(args.min_cost))
+        findings = run_rules(ws, min_cost=min_cost)
         bridges = None
-        if len(var.principal_periods(ws)) >= 2 and not args.no_variance:
+        if not args.no_variance and doc.worst != "FAIL" and len(var.principal_periods(ws)) >= 2:
             base, cur = var.choose_periods(ws, None, None)
             bridges = var.compute(ws, base, cur)
             findings += var.variance_findings(bridges)
-        report = rpt.build(ws, command="audit", args={"min_cost": Decimal(args.min_cost),
+        report = rpt.build(ws, command="audit", args={"min_cost": min_cost,
                            "no_variance": args.no_variance, "fail_on": args.fail_on}, doctor=doc,
                            findings=findings, bridges=bridges)
         _emit_outputs(args, report, ws)
@@ -153,16 +163,28 @@ def cmd_audit(args) -> int:
 def cmd_variance(args) -> int:
     from cloudleak import report as rpt
     from cloudleak import variance as var
+    from cloudleak.doctor import require_comparable_costs, require_complete_delivery
+
     paths = [args.base_path] + ([args.current_path] if args.current_path else [])
     if args.top < 1:
         raise InputError("--top must be positive")
     with _workspace(args, paths, independent_inputs=bool(args.current_path)) as ws:
+        for path in paths:
+            require_complete_delivery(ws, root=path)
+        undated = ws.rows("""SELECT source_id, source_row FROM items WHERE billing_period IS NULL
+                             ORDER BY source_id, source_row LIMIT 1""")
+        if undated:
+            first = undated[0]
+            name = next(s.file.display_name for s in ws.sources if s.file.source_id == first["source_id"])
+            raise InputError(f"{name}: missing or invalid billing period at data row {first['source_row']}",
+                             hint="Supply the provider's billing period so every row can be assigned to a month.")
         base_ids = ws.source_ids_for(args.base_path)
         cur_ids = ws.source_ids_for(args.current_path) if args.current_path else base_ids
         base, cur = var.choose_periods(ws, args.base, args.current,
                                        base_ids if args.current_path else None,
                                        cur_ids if args.current_path else None)
         where = var.comparison_filter(base, cur, base_ids, cur_ids)
+        require_comparable_costs(ws, where=where)
         bridges = var.compute(ws, base, cur, top=args.top, base_sources=base_ids, current_sources=cur_ids)
         findings = var.variance_findings(bridges)
         arguments = {"base": base, "current": cur, "base_source_ids": base_ids, "current_source_ids": cur_ids,
@@ -225,8 +247,12 @@ def cmd_reconcile(args) -> int:
 
 def cmd_diff(args) -> int:
     from cloudleak import diff as d
+    from cloudleak.doctor import require_comparable_costs, require_complete_delivery
     from cloudleak.report import dumps, generated_at, run_id, tool_info
     with _workspace(args, [args.before]) as before, _workspace(args, [args.after]) as after:
+        for snapshot in (before, after):
+            require_complete_delivery(snapshot)
+            require_comparable_costs(snapshot)
         result = d.diff(before, after)
         arguments = {"fail_on_change": args.fail_on_change}
         report = {"schema_version": "cloudleak.diff.v1", "tool": tool_info(),
@@ -490,6 +516,10 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             print("  hint: raise --memory-limit, or point --temp-dir at a disk with more free space.",
                   file=sys.stderr)
+            return EXIT_INPUT
+        if isinstance(exc, duckdb.OutOfRangeException):
+            print("cloudleak: error: the query exceeded DuckDB's supported numeric range", file=sys.stderr)
+            print("  hint: compare a narrower delivery or period and check outlier amounts.", file=sys.stderr)
             return EXIT_INPUT
         if os.environ.get("CLOUDLEAK_DEBUG"):
             traceback.print_exc()

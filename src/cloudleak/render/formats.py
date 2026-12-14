@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.sax.saxutils import escape as xml_escape
 
 from cloudleak.analysis import totals_finality
-from cloudleak.money import display
+from cloudleak.money import display, display_exact
 
 NUMERIC = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "INFO": 2, "PASS": 3, "SKIP": 4}
@@ -99,7 +99,8 @@ def invoice_rows(report: dict):
     """One report row per comparison, including equal and provisional results."""
     for result in report.get("reconciliation", []):
         yield {**result["invoice"], **{key: result[key] for key in (
-            "export_total", "difference", "arithmetic_comparison", "tolerance", "status", "period_finality", "rows")}}
+            "export_total", "difference", "arithmetic_comparison", "tolerance", "status", "period_finality",
+            "delivery_completeness", "rows")}}
 
 
 def reconciliation_csv(report: dict) -> str:
@@ -112,6 +113,19 @@ def reconciliation_csv(report: dict) -> str:
     return buf.getvalue()
 
 
+def variance_csv(report: dict) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    fields = ["currency", "cost_basis", "base_period", "current_period", "base_total", "current_total", "delta"]
+    writer.writerow([*fields, "driver", "amount", "coverage_gaps"])
+    for bridge in report.get("variance") or []:
+        for part in bridge["bridge"]:
+            row = [*(bridge[key] for key in fields), part["driver"], part["amount"],
+                   " | ".join(bridge["coverage_gaps"])]
+            writer.writerow([safe_cell(value) for value in row])
+    return buf.getvalue()
+
+
 def markdown(report: dict) -> str:
     out = ["# CloudLeak audit brief", "",
            f"Run `{report['run']['report_run_id']}` · CloudLeak {report['tool']['version']} · processed offline", ""]
@@ -121,6 +135,9 @@ def markdown(report: dict) -> str:
     if pre:
         out += ["> **Preliminary estimate:** " + ", ".join(f"{p['provider']} {p['billing_period']}" for p in pre)
                 + " not finalized.", ""]
+    doctor = report.get("doctor")
+    if doctor and doctor["counts"]["FAIL"]:
+        out += ["> **Totals may be wrong.** Resolve the failed data-quality checks before using these numbers.", ""]
     for row in invoice_rows(report):
         out.extend(["## Invoice comparison", "", "| Field | Value |", "|---|---|"])
         out.extend(f"| {key} | {md(value)} |" for key, value in row.items() if value is not None)
@@ -134,7 +151,7 @@ def markdown(report: dict) -> str:
     for br in report.get("variance") or []:
         out += ["", f"## {br['base_period']} → {br['current_period']} ({br['currency']}, {br['cost_basis']})", "",
                 md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
-        out += [f"| {b['label']} | {display(D(b['amount']), br['currency'])} |" for b in br["bridge"]
+        out += [f"| {b['label']} | {display_exact(D(b['amount']), br['currency'])} |" for b in br["bridge"]
                 if D(b["amount"]) != 0]
     sig = [f for f in report["findings"] if f["classification"] == "billing_signature_candidate"]
     out += ["", "## Billing-signature findings (Level 2)", "",

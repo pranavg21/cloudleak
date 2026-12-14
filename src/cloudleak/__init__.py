@@ -40,10 +40,11 @@ def audit_path(paths: Sequence[str | os.PathLike], *, memory_limit: str = "2GB",
     from cloudleak.rules import run_rules
 
     with Workspace(list(paths), memory_limit=memory_limit) as ws:
+        doc = run_doctor(ws)
         findings = run_rules(ws, min_cost=Decimal(min_cost))
         bridges = None
-        if variance and len(var.principal_periods(ws)) >= 2:
+        if variance and doc.worst != "FAIL" and len(var.principal_periods(ws)) >= 2:
             bridges = var.compute(ws, *var.choose_periods(ws, None, None))
             findings += var.variance_findings(bridges)
-        return report.build(ws, command="audit", args={"min_cost": min_cost}, doctor=run_doctor(ws),
+        return report.build(ws, command="audit", args={"min_cost": min_cost}, doctor=doc,
                             findings=findings, bridges=bridges)

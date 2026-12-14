@@ -8,16 +8,16 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 | `CL-ING-002` | ingestion | No file supplied twice | Byte-identical files (same SHA-256) would double count every row. |
 | `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. |
 | `CL-ING-004` | ingestion | Manifest row counts | Row counts declared by an Azure export manifest match the rows read. |
-| `CL-ING-005` | ingestion | Cost values parse exactly | Every non-blank cost value is a plain decimal. Unparseable values are counted, never zeroed. |
+| `CL-ING-005` | ingestion | Cost values parse exactly | Every row has a cost that fits DECIMAL(38,12) exactly. Missing and invalid values are reported. |
 | `CL-ING-006` | ingestion | Dates and billing periods parse | Every row has a usage date and a billing period CloudLeak can place in UTC. |
-| `CL-ING-007` | ingestion | Decimal precision preserved | Cost values with more than 12 decimal places are rounded at the 12th place. |
+| `CL-ING-007` | ingestion | Decimal precision preserved | Nonzero fractional digits beyond the 12th decimal place cannot be represented and are rejected. |
 | `CL-ING-008` | ingestion | Unambiguous column names | No two columns normalize to the same name. |
 | `CL-ACC-001` | accounting | Single currency per total | Totals are never summed across currencies; rows without a currency are flagged. |
 | `CL-ACC-002` | accounting | Billing period finality | Finality evidence for each billing period, including cases where invoice issuance is unknown. |
 | `CL-ACC-003` | accounting | Full-period coverage | Whether each billing period contains usage for every day of the month. |
 | `CL-ACC-004` | accounting | Cost basis not mixed | Azure actual and amortized exports for the same scope are reported separately, never summed. |
 | `CL-ACC-005` | accounting | Charge composition | Tax, credits, refunds, discounts, fees and purchases are separated from usage. |
-| `CL-ACC-006` | accounting | No overlapping deliveries | Identical line items in two different files indicate overlapping exports and double counting. |
+| `CL-ACC-006` | accounting | No overlapping deliveries | Matching accounting fields across files can indicate overlapping deliveries. |
 | `CL-ACC-007` | accounting | Billed versus effective cost | Difference between billed and amortized (effective) cost, where both are present. |
 | `CL-ACC-008` | accounting | Every export covers every period | A provider or billing account with no rows in a period that other exports cover. Comparisons across that period would mistake a missing file for a change in spend. |
 | `CL-DQ-001` | data_quality | Resource identifiers present | Share of usage cost carrying a resource ID; exports without resource IDs cannot support resource-level findings. |

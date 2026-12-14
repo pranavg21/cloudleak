@@ -11,7 +11,7 @@ from decimal import Decimal
 from html import escape
 
 from cloudleak.analysis import totals_finality
-from cloudleak.money import display, money_context
+from cloudleak.money import display, display_exact, money_context
 from cloudleak.render.formats import invoice_rows, owner_label
 from cloudleak.report import CAN_CANNOT, ISSUES_URL
 
@@ -70,6 +70,12 @@ DRIVER_LABELS = {"volume_and_rate": "volume / rate", "new": "new", "discontinued
                  "adjustments": "adjustments", "volume": "volume", "rate": "rate"}
 
 
+def _driver_label(driver: str) -> str:
+    base = driver.removesuffix("_with_credits")
+    label = DRIVER_LABELS.get(base, base)
+    return label if base == driver else label + " and credits"
+
+
 def e(v: object) -> str:
     return escape("" if v is None else str(v), quote=True)
 
@@ -115,10 +121,14 @@ def hbars(items: list[tuple[str, Decimal]], cur: str | None, width: int = 480) -
     return "".join(parts)
 
 
+def _bridge_money(v: object, cur: str | None = None) -> str:
+    return e(display_exact(D(v), cur))
+
+
 def waterfall(bridge: dict, width: int = 900) -> str:
     steps = [("start", bridge["base_period"], D(bridge["base_total"]))]
     for b in bridge["bridge"]:
-        if display(D(b["amount"])) not in ("0.00", "-0.00"):
+        if D(b["amount"]) != 0:
             steps.append(("delta", b["label"], D(b["amount"])))
     steps.append(("end", bridge["current_period"], D(bridge["current_total"])))
     running, lo, hi, bars = Decimal(0), Decimal(0), Decimal(0), []
@@ -153,8 +163,10 @@ def waterfall(bridge: dict, width: int = 900) -> str:
         cls = "bar" if kind != "delta" else ("pos" if amt > 0 else "neg")
         hgt = max(1.0, y(a) - y(b))
         out.append(f'<rect class="{cls}" x="{x:.1f}" y="{y(b):.1f}" width="{bw:.1f}" height="{hgt:.1f}" rx="2">'
-                   f'<title>{e(label)}: {money(amt)}</title></rect>')
-        val = ("+" if kind == "delta" and amt > 0 else "") + display(amt, None, 0)
+                   f'<title>{e(label)}: {_bridge_money(amt)}</title></rect>')
+        val = display_exact(amt) if 0 < abs(amt) < 1 else display(amt, None, 0)
+        if kind == "delta" and amt > 0:
+            val = "+" + val
         out.append(f'<text x="{x + bw / 2:.1f}" y="{y(b) - 4:.1f}" text-anchor="middle">{e(val)}</text>')
         words = label.split()
         line1 = " ".join(words[:2])
@@ -233,14 +245,15 @@ def render(report: dict) -> str:
     # Variance
     for br in r.get("variance") or []:
         cur = br["currency"]
-        rows = [[e(d["label"]), money(d["amount"], cur)] for d in br["bridge"]
-                if display(D(d["amount"])) not in ("0.00", "-0.00")]
+        rows = [[e(d["label"]), _bridge_money(d["amount"], cur)] for d in br["bridge"]
+                if D(d["amount"]) != 0]
         changes = [[e(c["service"]), e(c["sku"]), e(c.get("sub_account_name") or c.get("sub_account_id") or ""),
-                    money(c["base_cost"]), money(c["current_cost"]), money(c["delta"]),
-                    e(DRIVER_LABELS.get(c["driver"], c["driver"])),
+                    _bridge_money(c["base_cost"]), _bridge_money(c["current_cost"]), _bridge_money(c["delta"]),
+                    e(_driver_label(c["driver"])),
                     e(owner_label(c.get("owner_routing")))]
                    for c in br["top_line_changes"][:15]]
-        cats = [[e(c["service_category"]), money(c["base_cost"]), money(c["current_cost"]), money(c["delta"])]
+        cats = [[e(c["service_category"]), _bridge_money(c["base_cost"]),
+                 _bridge_money(c["current_cost"]), _bridge_money(c["delta"])]
                 for c in br["by_service_category"]]
         notes = "".join(f'<p class="small muted">{e(n)}</p>' for n in br.get("notes", []))
         sections.append(

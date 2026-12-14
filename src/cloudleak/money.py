@@ -72,6 +72,14 @@ def display(value: Decimal | None, currency: str | None = None, places: int = 2)
     return f"{text} {currency}" if currency else text
 
 
+def display_exact(value: Decimal, currency: str | None = None) -> str:
+    """Preserve the precision of a bridge amount, including nonzero sub-cent drivers."""
+    number = fmt(value)
+    if number is None:
+        return "n/a"
+    return display(value, currency, places=len(number.partition(".")[2]))
+
+
 def pct(part: Decimal, whole: Decimal) -> str:
     if whole == 0:
         return "n/a"

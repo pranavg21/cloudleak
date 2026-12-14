@@ -11,19 +11,22 @@ preliminary period is reported as not conclusive.
 from __future__ import annotations
 
 import csv
-import io
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
 from cloudleak.analysis import period_statuses
-from cloudleak.doctor import delivery_checks
+from cloudleak.doctor import (
+    manifest_membership,
+    require_complete_delivery,
+    require_nonoverlapping_delivery,
+    require_unambiguous_invoice_columns,
+)
 from cloudleak.engine import Workspace
 from cloudleak.errors import InputError
 from cloudleak.findings import Finding
 from cloudleak.money import ZERO, display, fmt, money_context
-from cloudleak.providers.base import Columns, quote_ident
 
 AMOUNT_RE = re.compile(r"[+-]?[0-9]{1,26}(?:\.[0-9]{1,18})?")
 PERIOD_RE = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
@@ -76,6 +79,7 @@ class Result:
     tolerance: Decimal
     notes: list[str] = field(default_factory=list)
     invoices: list[dict] = field(default_factory=list)
+    delivery_completeness: str = "unverified"
 
     def to_dict(self) -> dict:
         e = self.expectation
@@ -94,6 +98,7 @@ class Result:
             "rows": self.rows,
             "components": {k: fmt(v) for k, v in sorted(self.components.items())},
             "period_finality": self.finality,
+            "delivery_completeness": self.delivery_completeness,
             "providers": self.providers,
             "excluded_other_currency": [{**x, "amount": fmt(x["amount"])} for x in self.excluded_other_currency],
             "excluded_amortized_rows": self.excluded_amortized_rows,
@@ -105,26 +110,36 @@ class Result:
 def load_invoices(path: str | Path) -> list[Expectation]:
     """CSV with columns: total, currency, and invoice_id and/or period; optional provider, label."""
     p = Path(path)
+    out = []
     try:
-        text = p.read_text(encoding="utf-8-sig")
+        with p.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            try:
+                headers = [f.strip().lower() for f in next(reader, [])]
+                fields = set(headers)
+                if len(fields) != len(headers):
+                    raise InputError(f"{p}: duplicate invoice column")
+                if not {"total", "currency"} <= fields or not ({"invoice_id", "period"} & fields):
+                    raise InputError(f"{p}: needs columns total, currency, and invoice_id and/or period")
+                for values in reader:
+                    if not values:
+                        continue
+                    line = f"{p}: line {reader.line_num}"
+                    if len(values) != len(headers):
+                        raise InputError(f"{line}: wrong number of fields (quote amounts, no thousands separators)")
+                    row = dict(zip(headers, (v.strip() for v in values)))
+                    try:
+                        out.append(Expectation(
+                            parse_amount(row["total"], "total"), row["currency"],
+                            row.get("invoice_id") or None, row.get("period") or None,
+                            row.get("provider", "").lower() or None, row.get("label") or None,
+                            row.get("issuer") or None, row.get("billing_account") or None))
+                    except InputError as exc:
+                        raise InputError(f"{line}: {exc}") from exc
+            except csv.Error as exc:
+                raise InputError(f"{p}: malformed invoice CSV at line {reader.line_num} ({exc})") from exc
     except (OSError, UnicodeDecodeError) as exc:
         raise InputError(f"{p}: cannot read invoice file ({exc})") from exc
-    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
-    headers = [f.strip().lower() for f in (reader.fieldnames or [])]
-    fields = set(headers)
-    if len(fields) != len(headers):
-        raise InputError(f"{p}: duplicate invoice column")
-    if not {"total", "currency"} <= fields or not ({"invoice_id", "period"} & fields):
-        raise InputError(f"{p}: needs columns total, currency, and invoice_id and/or period")
-    out = []
-    for i, raw in enumerate(reader, 1):
-        if None in raw or None in raw.values():
-            raise InputError(f"{p}: row {i} has the wrong number of fields (quote amounts, no thousands separators)")
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
-        out.append(Expectation(parse_amount(row["total"], f"row {i} total"), row["currency"],
-                               row.get("invoice_id") or None, row.get("period") or None,
-                               (row.get("provider") or "").lower() or None, row.get("label") or None,
-                               row.get("issuer") or None, row.get("billing_account") or None))
     if not out:
         raise InputError(f"{p}: no invoices listed")
     return out
@@ -185,19 +200,10 @@ def _check_scope(rows: list[dict], selectors: dict, e: Expectation) -> list[dict
 
 @money_context
 def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal = ZERO) -> list[Result]:
-    for check in delivery_checks(ws):
-        if check.status == "FAIL":
-            raise InputError(f"{check.check_id}: {check.message}", hint=check.remediation)
-    for source in ws.recognized:
-        if not source.header_issues:
-            continue
-        mapping = source.mapping
-        expressions = (mapping.cost, mapping.invoice_id, mapping.invoice_issuer, mapping.currency,
-                       mapping.billing_account_id, mapping.billing_period_start, mapping.provider_sql or "")
-        for first, second in Columns.from_names(source.columns).collisions:
-            if any(quote_ident(first) in expr for expr in expressions):
-                raise InputError(f"Ambiguous invoice columns {first!r} and {second!r} in {source.file.display_name}.")
+    require_complete_delivery(ws)
+    require_unambiguous_invoice_columns(ws)
     statuses = period_statuses(ws)
+    manifest_sources = set(manifest_membership(ws))
     compared = set()
     requested = set()
     results = []
@@ -220,6 +226,11 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
             FROM items WHERE {possible} GROUP BY ALL ORDER BY ALL""", params)
         scoped = _check_scope(rows, selectors, e)
         billed = [r for r in scoped if r["cost_basis"] == "billed" and r["currency"] == e.currency]
+        source_ids = {r["source_id"] for r in billed}
+        overlap = []
+        if len(source_ids) > 1:
+            overlap = require_nonoverlapping_delivery(
+                ws, where=f"{where} AND currency = ? AND cost_basis = 'billed'", params=[*params, e.currency])
         keys = {tuple(r[k] for k in _SCOPE_KEYS) + (e.currency,) for r in billed}
         if compared & keys:
             raise InputError("Invoice expectations overlap and would reuse the same billed rows.")
@@ -252,10 +263,9 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
         finality = ("preliminary_estimate" if "preliminary_estimate" in fins
                     else "finalized" if fins == {"finalized"} else "unknown")
         approximate = any(r["approximate"] for r in billed)
-        source_ids = {r["source_id"] for r in billed}
         missing_credits = any(s.file.source_id in source_ids and s.detected == "gcp"
                               and not s.mapping.capabilities.get("credits") for s in ws.recognized)
-        notes = []
+        notes = [f"{check.check_id} [{check.scope}]: {check.message}" for check in overlap]
         if not n:
             status = "no_rows"
             notes.append("No billed rows match this invoice's scope and currency.")
@@ -264,7 +274,8 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
             notes.extend(_explanations(providers, components, diff, finality))
         else:
             identified = all(r["invoice_id"] and r["billing_account_id"] for r in billed)
-            status = "match" if identified and finality == "finalized" and not approximate else "not_conclusive"
+            conclusive = identified and finality == "finalized" and not (approximate or overlap)
+            status = "match" if conclusive else "not_conclusive"
             if diff:
                 notes.append(f"Residual {fmt(diff)} {e.currency} falls within tolerance {fmt(tolerance)}.")
             else:
@@ -292,6 +303,10 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
                 f"{i['invoice_id']} {fmt(i['amount'])}" for i in real_invoices[:6]) + "); an invoice total covers "
                 "one of them. Reconcile each with --invoice-id.")
         res = Result(e, status, total, diff, n, components, other, amortized, finality, providers, tolerance, notes)
+        res.delivery_completeness = ("no_rows" if not n else "partitions_checked"
+                                     if source_ids <= manifest_sources else "unverified")
+        if res.delivery_completeness == "unverified":
+            res.notes.append("A provider manifest did not verify all sources in this comparison.")
         res.invoices = [{"invoice_id": i["invoice_id"], "amount": fmt(i["amount"]), "rows": i["rows"]}
                         for i in invoices]
         results.append(res)

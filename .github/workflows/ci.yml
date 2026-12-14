@@ -110,8 +110,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: cp -R samples "synthetic exports"
       - uses: ./
         with:
-          path: samples/m1
+          path: synthetic exports/m1
           fail-on: fail
       - run: test -s cloudleak-doctor.xml && test -s cloudleak-doctor.sarif

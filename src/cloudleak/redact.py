@@ -49,7 +49,8 @@ TAG_PREFIXES = ("resource_tags_", "cost_category_", "user_", "tag_", "label_")
 # An exact registry prevents a customer-defined column containing a word like "cost"
 # from inheriting permission to publish either its header or its contents.
 NUMBERS = {
-    "billed_cost", "effective_cost", "list_cost", "contracted_cost", "cost", "cost_at_list",
+    "billed_cost", "effective_cost", "list_cost", "contracted_cost", "cost", "cost_at_list", "unrounded_cost",
+    "exchange_rate_pricing_to_billing", "payg_price", "payg_cost_in_billing_currency", "pay_g_cost_in_billing_currency",
     "cost_in_billing_currency", "pre_tax_cost", "cost_in_usd", "quantity", "consumed_quantity", "pricing_quantity",
     "usage_quantity", "usage_amount", "usage_amount_in_pricing_units", "credits_amount", "effective_price",
     "pay_g_price", "pricing_public_on_demand_cost", "pricing_public_on_demand_rate", "line_item_usage_amount",
@@ -69,11 +70,11 @@ DATES = {
     "billing_period_start_date", "billing_period_end_date", "charge_period_start", "charge_period_end",
     "usage_start_time", "usage_end_time", "export_time", "bill_billing_period_start_date",
     "bill_billing_period_end_date", "line_item_usage_start_date", "line_item_usage_end_date",
-    "identity_time_interval", "invoice_month", "invoice_issue_date",
+    "identity_time_interval", "invoice_month", "invoice_issue_date", "usage_start_date", "usage_end_date",
 }
 CURRENCIES = {
     "billing_currency", "billing_currency_code", "currency", "pricing_currency", "line_item_currency_code",
-    "bill_billing_currency", "invoice_currency",
+    "bill_billing_currency", "invoice_currency", "pricing_currency_code",
 }
 # ISO currency codes used by billing exporters. Unknown codes are rejected, since changing
 # a real currency label would alter its accounting meaning.
@@ -117,8 +118,8 @@ PRIVATE = {
     "savings_plan_savings_plan_arn", "reservation_reservation_arn", "billing_account_id", "billing_account_name",
     "sub_account_id", "sub_account_name", "subscription_id", "subscription_guid", "subscription_name",
     "resource_group", "x_resource_group_name", "resource_id", "resource_name", "resource_global_name", "invoice_id",
-    "invoice", "invoice_detail_id", "invoice_section_id", "billing_profile_id", "enrollment_number", "project_id",
-    "project_name", "project_number", "project_ancestry_numbers", "reservation_id", "reservation_name",
+    "x_invoice_id", "invoice", "invoice_detail_id", "invoice_section_id", "billing_profile_id", "enrollment_number",
+    "project_id", "project_name", "project_number", "project_ancestry_numbers", "reservation_id", "reservation_name",
     "benefit_id", "benefit_name", "commitment_discount_id", "commitment_discount_name", "capacity_reservation_id",
     "instance_id", "instance_name",
     # Azure EA / MCA / CSP and GCP identity columns seen in real export schemas
