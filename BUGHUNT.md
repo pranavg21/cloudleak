@@ -31,17 +31,28 @@ Status refers to the listed paths and their tests. Done does not imply every inp
 | doctor, reconcile | in progress | Scope, delivery identity, invoice comparisons |
 | publication, redact | in progress | File integrity, key handling, round trips |
 | analysis, diff, variance | in progress | Period scope, attribution and calculations |
-| rules, findings | not started | Evidence, grouping and financial claims |
-| report, render/__init__, formats, html, schemas/__init__, both JSON schemas | not started | Consumers, serialization |
-| fixtures, scripts/benchmark.py | not started | Generation and benchmark correctness |
+| rules, findings | in progress | Evidence, grouping and financial claims |
+| report, render/__init__, formats, html, schemas/__init__, both JSON schemas | in progress | Consumers, serialization |
+| fixtures, scripts/benchmark.py | in progress | Generation and benchmark correctness |
 | tests, samples, docs, pyproject.toml, Dockerfile, action.yml, .github/workflows | in progress | Build, CI and contracts |
 
 ## Baseline and verification
 
-Running the full branch coverage suite, Ruff, mypy in default and strict modes, Bandit, pip-audit,
-package build and CLI checks. History review identified recurring corrections in source discovery,
-invoice scopes, doctor checks and rendering.
+Python 3.12.14 with DuckDB 2.0.1. Baseline 298 passed with 90% branch-aware coverage.
+Ruff, compileall, uv pip check, uv build (sdist and wheel), both CLI entry points,
+sample regeneration and the 500-row benchmark passed. pip-audit found no known vulnerability
+for the installed DuckDB. Default mypy reported 52 diagnostics, strict 261. Bandit reported
+35 leads. Counts include pre-existing diagnostics, not 35 confirmed bugs. History review
+identified recurring corrections in source discovery, scope selection and rendering.
+The Docker build failed registry certificate validation locally. A temporary BuildKit CA
+mount fixed that. A read-only container audit passed with networking off and a readable copy
+of the synthetic samples. Neither workaround changes the repository.
 
 ## Findings and fixes
 
-Reproductions under investigation. No code changes yet.
+Line references use d3db102. Each new regression was run against the unfixed path first.
+
+| ID | Severity and location | Trigger and observed failure | Correction and test |
+|---|---|---|---|
+| 1 | Critical · engine.py:326,331,347 | Under line_item_unblended_cost=99.00 a $10 row became $99. Under bill_invoice_id=SYN-2 a blank invoice ID produced a finalized match. | Disable implicit Hive columns for CSV, gzip, and both Parquet reads. Six cases in test_literal_exports.py. |
+| 2 | Critical · doctor.py:683 | $10 and $9 revisions of the same July export in different parent folders compared equal to $19. | Reproduced on three manifest kinds in test_delivery_revisions.py. Fix in progress. |
