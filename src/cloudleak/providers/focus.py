@@ -12,7 +12,7 @@ the newest version whose distinguishing columns it carries.
 from __future__ import annotations
 
 from cloudleak.errors import InputError
-from cloudleak.providers.base import Columns, Mapping, month_start
+from cloudleak.providers.base import Columns, Mapping, _usage_pair, month_start
 
 # Columns whose presence distinguishes a FOCUS version (normalized names).
 VERSION_MARKERS: list[tuple[str, tuple[str, ...]]] = [
@@ -90,6 +90,8 @@ def build(cols: Columns) -> Mapping:
         # Microsoft exports used an extension before InvoiceId was standardized.
         azure_invoice = f"CASE WHEN {provider_sql(c)} = 'azure' THEN {c.text('x_invoice_id')} END"
         invoice = f"coalesce({invoice}, {azure_invoice})"
+    quantity, unit = _usage_pair(c, ("consumed_quantity", "consumed_unit"),
+                                 ("pricing_quantity", "pricing_unit"))
     m = Mapping(
         provider="focus",  # replaced per row by provider_sql in the engine
         dataset=f"focus_{version.replace('.', '_')}",
@@ -119,8 +121,8 @@ def build(cols: Columns) -> Mapping:
         sku_detail=c.text("charge_description", "sku_id"),
         resource_id=c.text("resource_id"),
         region=c.text("region_id", "region_name", "region"),
-        usage_quantity=c.money("consumed_quantity", "pricing_quantity"),
-        usage_unit=c.text("consumed_unit", "pricing_unit"),
+        usage_quantity=quantity,
+        usage_unit=unit,
         tags=(
             f"CASE WHEN json_valid({c.text('tags')}) THEN NULLIF(CAST({c.text('tags')} AS VARCHAR), '{{}}') END"
             if c.has("tags") else "CAST(NULL AS VARCHAR)"
