@@ -267,4 +267,6 @@ def junit(report: dict) -> str:
         out.append("</testcase>")
         del i
     out += ["</testsuite>", "</testsuites>"]
-    return "\n".join(out) + "\n"
+    # XML escaping leaves these XML 1.0 forbidden characters intact.
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]",
+                  lambda m: ascii(m[0])[1:-1], "\n".join(out) + "\n")
