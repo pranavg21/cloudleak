@@ -84,8 +84,8 @@ CATALOG: list[CheckSpec] = [
               "amortized exports; de-duplicating would understate spend."),
     CheckSpec("CL-DQ-005", "Split cost allocation rows", "data_quality",
               "AWS split cost allocation columns are present; split costs must not be added to parent costs."),
-    CheckSpec("CL-DQ-006", "Late-arriving usage", "data_quality",
-              "GCP usage billed to a later invoice month than the month it was used in."),
+    CheckSpec("CL-DQ-006", "Usage outside the invoice month", "data_quality",
+              "GCP usage dated before or after the invoice month."),
     CheckSpec("CL-DQ-007", "Consistent GCP commitment schema", "data_quality",
               "GCP exports with and without consumption_model columns for one billing account."),
     CheckSpec("CL-DQ-008", "Negative usage rows", "data_quality",
@@ -468,23 +468,22 @@ def run_doctor(ws: Workspace) -> DoctorReport:
             }.get(m.provider, "Include the resource identifier column in the export.")
             add(CheckResult("CL-DQ-001", "WARN", "No resource ID column: resource-level findings are impossible.",
                             _src_name(s), hint))
-    cov = ws.rows("""SELECT provider, currency, sum(cost) AS total,
+    cov = ws.rows("""SELECT provider, currency, cost_basis, sum(cost) AS total,
                             sum(cost) FILTER (WHERE resource_id IS NOT NULL) AS with_id,
                             sum(cost) FILTER (WHERE tags IS NOT NULL) AS tagged
                      FROM valid WHERE charge_category = 'usage' AND cost > 0 GROUP BY ALL ORDER BY ALL""")
     for r in cov:
+        scope = f"{r['provider']} {r['currency']} ({r['cost_basis']})"
         total = r["total"] or Decimal(0)
         with_id = r["with_id"] or Decimal(0)
         add(CheckResult("CL-DQ-001", "INFO", f"{pct(with_id, total)} of positive usage cost carries a resource ID.",
-                        f"{r['provider']} {r['currency']}",
-                        metrics={"share": pct(with_id, total)}))
+                        scope, metrics={"share": pct(with_id, total)}))
         tagged = r["tagged"] or Decimal(0)
         share = (tagged / total) if total else Decimal(0)
         status = "WARN" if share < Decimal("0.5") else "PASS"
         add(CheckResult("CL-DQ-002", status,
                         f"{pct(tagged, total)} of positive usage cost carries any tag or label "
-                        f"({display(total - tagged, r['currency'])} untagged).",
-                        f"{r['provider']} {r['currency']}",
+                        f"({display(total - tagged, r['currency'])} untagged).", scope,
                         {"aws": "Activate cost allocation tags in the Billing console; tags only appear in exports "
                                 "after activation and are not backfilled.",
                          "gcp": "Apply labels to projects and resources; project labels can stand in for owners.",
@@ -532,13 +531,15 @@ def run_doctor(ws: Workspace) -> DoctorReport:
                             "split_line_item_* columns present. CloudLeak totals use line_item_unblended_cost only "
                             "and never add split costs on top of parent instance costs.", _src_name(s)))
 
-    late = ws.rows("""SELECT currency, billing_period, count(*) AS n, sum(cost) AS amount FROM valid
-                      WHERE provider = 'gcp' AND charge_date IS NOT NULL
-                        AND strftime(charge_date, '%Y-%m') <> billing_period
-                      GROUP BY ALL ORDER BY ALL""")
-    for r in late:
+    outside = ws.rows("""SELECT currency, billing_period, strftime(charge_date, '%Y-%m') < billing_period AS earlier,
+                                count(*) AS n, sum(cost) AS amount FROM valid
+                         WHERE provider = 'gcp' AND charge_date IS NOT NULL
+                           AND strftime(charge_date, '%Y-%m') <> billing_period
+                         GROUP BY ALL ORDER BY ALL""")
+    for r in outside:
+        when = "an earlier" if r["earlier"] else "a later"
         add(CheckResult("CL-DQ-006", "INFO",
-                        f"{r['n']:,} rows ({display(r['amount'], r['currency'])}) were used in an earlier month but "
+                        f"{r['n']:,} rows ({display(r['amount'], r['currency'])}) were used in {when} month but "
                         f"invoiced in {r['billing_period']}. CloudLeak assigns them to the invoice month.",
                         f"gcp {r['billing_period']}"))
     gcp_sources = [s for s in ws.recognized if s.mapping.provider == "gcp"]
@@ -550,20 +551,22 @@ def run_doctor(ws: Workspace) -> DoctorReport:
                             "discounts are represented differently between the two shapes; compare totals, "
                             "not credit lines, across them.", "gcp"))
 
-    neg = ws.rows("""SELECT provider, currency, count(*) AS n, sum(cost) AS amount FROM valid
+    neg = ws.rows("""SELECT provider, currency, cost_basis, count(*) AS n, sum(cost) AS amount FROM valid
                      WHERE charge_category = 'usage' AND cost < 0 GROUP BY ALL ORDER BY ALL""")
     for r in neg:
         add(CheckResult("CL-DQ-008", "INFO", f"{r['n']:,} negative usage rows totalling "
                         f"{display(r['amount'], r['currency'])} (corrections). Kept; they reduce totals.",
-                        r["provider"]))
+                        f"{r['provider']} {r['currency']} ({r['cost_basis']})"))
 
-    unk = ws.rows("""SELECT provider, charge_raw, count(*) AS n, sum(cost) AS amount FROM valid
-                     WHERE charge_category = 'unknown' GROUP BY ALL ORDER BY amount DESC""")
+    unk = ws.rows("""SELECT provider, currency, cost_basis, charge_raw, count(*) AS n, sum(cost) AS amount
+                     FROM valid WHERE charge_category = 'unknown' GROUP BY ALL
+                     ORDER BY amount DESC, provider, currency, cost_basis, charge_raw""")
     if unk:
         for r in unk[:20]:
             add(CheckResult("CL-DQ-009", "WARN",
                             f"Unrecognized charge type {r['charge_raw']!r}: {r['n']:,} rows, "
-                            f"{display(r['amount'])}. Counted in totals as 'unknown'.", r["provider"],
+                            f"{display(r['amount'], r['currency'])}. Counted in totals as 'unknown'.",
+                            f"{r['provider']} {r['currency']} ({r['cost_basis']})",
                             "Open an issue naming the charge type (no data rows) so it can be mapped."))
     else:
         add(CheckResult("CL-DQ-009", "PASS", "Every charge type is recognized."))
@@ -680,8 +683,8 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
     groups: dict[tuple, list] = defaultdict(list)
     for m in manifests:
         if m.kind != "unknown" and m.billing_period and any(m in claimed[i] for i in claimed):
-            groups[(m.kind, m.identity, m.billing_period, m.cost_basis, str(m.path.parent.parent))].append(m)
-    for (kind, _ident, period, _basis, _root), ms in groups.items():
+            groups[(m.kind, m.identity, m.billing_period, m.cost_basis)].append(m)
+    for (kind, _ident, period, _basis), ms in groups.items():
         if len(ms) > 1:
             add(CheckResult("CL-ING-003", "FAIL",
                             f"{len(ms)} deliveries of the same {kind} export for {period} are present "

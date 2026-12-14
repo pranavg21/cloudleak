@@ -322,13 +322,14 @@ class Workspace:
         path = sql_str(_literal_path(src.path))
         issues: list[str] = []
         try:
+            # A local key=value directory must never replace an exported column.
             if src.fmt == "parquet":
-                relation = self.con.sql(f"SELECT * FROM read_parquet({path}) LIMIT 0")
+                relation = self.con.sql(f"SELECT * FROM read_parquet({path}, hive_partitioning=false) LIMIT 0")
                 description = list(zip(relation.columns, relation.types))
                 select = _parquet_projection(description)
                 self.con.execute(
                     f"CREATE TABLE {table} AS SELECT row_number() OVER () AS __cl_row, {select} "
-                    f"FROM read_parquet({path})"
+                    f"FROM read_parquet({path}, hive_partitioning=false)"
                 )
             else:
                 header, delim = _read_header(src)
@@ -345,7 +346,8 @@ class Workspace:
                 columns = ", ".join(f"{sql_str(h)}: 'VARCHAR'" for h in header)
                 self.con.execute(
                     f"CREATE TABLE {table} AS SELECT row_number() OVER () AS __cl_row, * FROM read_csv("
-                    f"{path}, auto_detect=false, header=true, delim={sql_str(delim)}, quote='\"', escape='\"', "
+                    f"{path}, hive_partitioning=false, auto_detect=false, header=true, "
+                    f"delim={sql_str(delim)}, quote='\"', escape='\"', "
                     f"columns={{{columns}}}, strict_mode=true, null_padding=false, encoding={enc}, "
                     f"ignore_errors=false)"
                 )

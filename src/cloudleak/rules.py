@@ -343,7 +343,10 @@ def run_rules(ws: Workspace, *, min_cost: Decimal = Decimal("1"), max_per_rule: 
                    rkey, NULLIF(rkey, '') AS resource_id,
                    sum(observed) AS amount, sum(cost) FILTER (WHERE cost_basis = 'billed') AS billed,
                    CASE WHEN count(effective_cost) = count(*) THEN sum(effective_cost) END AS effective,
-                   sum(usage_quantity) AS quantity, any_value(usage_unit) AS unit,
+                   count(*) = 1 OR (count(usage_quantity) = count(*) AND count(usage_unit) = count(*)
+                                    AND min(usage_unit) = max(usage_unit)) AS comparable_usage,
+                   CASE WHEN comparable_usage THEN sum(usage_quantity) END AS quantity,
+                   CASE WHEN comparable_usage THEN min(usage_unit) END AS unit,
                    count(*) AS n,
                    list(DISTINCT source_id ORDER BY source_id) AS sources,
                    list(DISTINCT sku ORDER BY sku)[1:20] AS skus,

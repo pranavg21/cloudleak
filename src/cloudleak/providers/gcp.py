@@ -11,7 +11,7 @@ Accounting notes encoded here:
 
 from __future__ import annotations
 
-from cloudleak.providers.base import Columns, Mapping
+from cloudleak.providers.base import Columns, Mapping, _usage_pair
 
 SIGNATURE = ("service_description", "sku_description", "usage_start_time", "project_id",
              "invoice_month", "billing_account_id", "cost_type", "credits")
@@ -94,6 +94,8 @@ def build(cols: Columns) -> Mapping:
 
     detailed = c.has("resource_name", "resource_global_name")
     cost_type = c.text("cost_type")
+    quantity, unit = _usage_pair(c, ("usage_amount_in_pricing_units", "usage_pricing_unit"),
+                                 ("usage_amount", "usage_unit"))
     m = Mapping(
         provider="gcp",
         dataset="gcp_detailed" if detailed else "gcp_standard",
@@ -120,8 +122,8 @@ def build(cols: Columns) -> Mapping:
         sku_detail=c.text("sku_id"),
         resource_id=c.text("resource_global_name", "resource_name"),
         region=c.text("location_region", "location_location", "location_zone"),
-        usage_quantity=c.money("usage_amount_in_pricing_units", "usage_amount"),
-        usage_unit=c.text("usage_pricing_unit", "usage_unit"),
+        usage_quantity=quantity,
+        usage_unit=unit,
         tags=tags,
         pricing_model=(
             f"CASE WHEN {c.text('consumption_model_description', 'consumption_model_id')} IS NOT NULL "

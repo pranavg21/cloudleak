@@ -229,9 +229,11 @@ def render(report: dict) -> str:
         shown.add((cur, basis))
         kpis.append(f'<div class="kpi"><div class="l">{e(basis)} spend · {e(period)}</div>'
                     f'<div class="v">{money(amount, cur)}</div></div>')
-    l2 = [f for f in r.get("findings", []) if f["evidence_level"] == "L2"]
-    kpis.append(f'<div class="kpi"><div class="l">Billing-signature findings</div><div class="v">{len(l2)}</div>'
-                '</div>')
+    audited = r["run"]["command"] == "audit"
+    if audited:
+        l2 = [f for f in r.get("findings", []) if f["evidence_level"] == "L2"]
+        kpis.append(f'<div class="kpi"><div class="l">Billing-signature findings</div><div class="v">{len(l2)}</div>'
+                    '</div>')
     if doctor:
         c = doctor["counts"]
         kpis.append(f'<div class="kpi"><div class="l">Data quality</div><div class="v s-{e(doctor["status"])}">'
@@ -301,12 +303,15 @@ def render(report: dict) -> str:
     fs = r.get("findings") or []
     sig = [f for f in fs if f["classification"] == "billing_signature_candidate"]
     other = [f for f in fs if f["classification"] in ("reconciliation_delta",)]
-    fsec = ['<h2 id="findings">Billing-signature findings (Level 2)</h2>',
-            '<p class="muted small">Each amount uses the cost basis shown on its finding. '
-            "Verify the billing signal with the read-only steps before making a change."
-            "</p>"]
-    if not sig:
-        fsec.append("<p>No billing signatures matched.</p>")
+    if audited:
+        fsec = ['<h2 id="findings">Billing-signature findings (Level 2)</h2>',
+                '<p class="muted small">Each amount uses the cost basis shown on its finding. '
+                "Verify the billing signal with the read-only steps before making a change."
+                "</p>"]
+        if not sig:
+            fsec.append("<p>No billing signatures matched.</p>")
+    else:
+        fsec = ["<p>Billing signatures were not evaluated. Run <code>cloudleak audit</code> to check.</p>"]
     by_rule: dict[str, list] = {}
     for f in sig:
         by_rule.setdefault(f["rule_id"], []).append(f)
@@ -324,6 +329,8 @@ def render(report: dict) -> str:
             fsec.append(_finding_html(f))
         if len(items) > 40:
             fsec.append(f'<p class="small muted">{len(items) - 40} more in the JSON output.</p>')
+    if other:
+        fsec.append("<h2>Invoice reconciliation differences</h2>")
     for f in other:
         fsec.append(_finding_html(f))
     sections.append("".join(fsec))

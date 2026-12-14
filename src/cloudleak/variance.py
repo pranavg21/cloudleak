@@ -175,7 +175,14 @@ def principal_periods(ws: Workspace, source_ids: list[int] | None = None) -> lis
 def choose_periods(ws: Workspace, base: str | None, current: str | None,
                    base_sources: list[int] | None = None, current_sources: list[int] | None = None) -> tuple[str, str]:
     explicit = base is not None or current is not None
-    if base is None or current is None:
+    if base is None and current is not None:
+        candidates = principal_periods(ws, base_sources)
+        prior = [period for period in candidates if period < current]
+        if not prior:
+            raise InputError(f"no earlier billing period for {current}",
+                             hint="Supply an earlier export or select --base explicitly.")
+        base = prior[-1]
+    elif base is None or current is None:
         if base_sources is not None and current_sources is not None:
             b, c = principal_periods(ws, base_sources), principal_periods(ws, current_sources)
             if (not base and not b) or (not current and not c):
@@ -227,19 +234,21 @@ def compute(ws: Workspace, base: str, current: str, *, top: int = 12,
     rows = ws.rows(f"""
         SELECT currency, cost_basis, billing_period AS p, provider, billing_account_id, sub_account_id,
                any_value(sub_account_name) AS sub_account_name,
-               service, sku,
+               service, CASE WHEN starts_with(dataset, 'focus_') OR starts_with(dataset, 'gcp_')
+                             THEN coalesce(sku_detail, sku) ELSE sku END AS variance_sku,
                usage_unit AS unit, charge_category AS cat, any_value(service_category) AS service_category,
                sum(gross_cost) AS gross, sum(cost - gross_cost) AS embedded, sum(cost) AS cost,
                sum(usage_quantity) AS qty, count(usage_quantity) = count(*) AS qty_complete,
                arg_max(tags, cost) AS tags
         FROM valid WHERE {where}
-        GROUP BY currency, cost_basis, billing_period, provider, billing_account_id, sub_account_id, service, sku,
-                 usage_unit, charge_category
+        GROUP BY currency, cost_basis, billing_period, provider, billing_account_id, sub_account_id, service,
+                 variance_sku, usage_unit, charge_category
     """)
     groups: dict[tuple, dict] = defaultdict(lambda: {"b": {}, "c": {}})
     for r in rows:
         side = "b" if r["p"] == base else "c"
-        key = (r["provider"], r["billing_account_id"], r["sub_account_id"], r["service"], r["sku"], r["unit"], r["cat"])
+        key = (r["provider"], r["billing_account_id"], r["sub_account_id"], r["service"],
+               r["variance_sku"], r["unit"], r["cat"])
         groups[(r["currency"], r["cost_basis"])]["b" if side == "b" else "c"][key] = r
 
     bridges = []
@@ -285,6 +294,8 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
         label = f"{service} / {sku}"
         g1 = rb["gross"] if rb else ZERO
         g2 = rc["gross"] if rc else ZERO
+        base_qty = rb["qty"] if rb and rb["qty_complete"] else None
+        current_qty = rc["qty"] if rc and rc["qty_complete"] else None
         e1 = rb["embedded"] if rb else ZERO
         e2 = rc["embedded"] if rc else ZERO
         if (key[0], key[1]) in gap_scopes:
@@ -298,7 +309,7 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
                 "charge_category": cat, "service_category": ref["service_category"],
                 "base_cost": rb["cost"] if rb else ZERO, "current_cost": rc["cost"] if rc else ZERO,
                 "delta": amount, "volume_effect": None, "rate_effect": None,
-                "base_quantity": rb["qty"] if rb else None, "current_quantity": rc["qty"] if rc else None,
+                "base_quantity": base_qty, "current_quantity": current_qty,
                 "driver": "coverage", "owner_routing": owner_routing(ref["tags"], sub_account, ref["sub_account_name"]),
             })
             continue
@@ -340,7 +351,7 @@ def _bridge(currency, basis, base, current, b: dict, c: dict, statuses, top: int
             "base_cost": rb["cost"] if rb else ZERO, "current_cost": rc["cost"] if rc else ZERO,
             "delta": (rc["cost"] if rc else ZERO) - (rb["cost"] if rb else ZERO),
             "volume_effect": parts.get("volume"), "rate_effect": parts.get("rate"),
-            "base_quantity": rb["qty"] if rb else None, "current_quantity": rc["qty"] if rc else None,
+            "base_quantity": base_qty, "current_quantity": current_qty,
             "driver": driver, "credit_effect": e2 - e1,
             "owner_routing": owner_routing(ref["tags"], sub_account, ref["sub_account_name"]),
         })

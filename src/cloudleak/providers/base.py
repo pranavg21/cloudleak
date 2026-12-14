@@ -105,6 +105,19 @@ class Columns:
         return sorted(n for n in self.by_norm if n.startswith(prefix))
 
 
+def _usage_pair(cols: Columns, preferred: tuple[str, str], fallback: tuple[str, str]) -> tuple[str, str]:
+    """Prefer a complete pair without attaching a unit from another measurement."""
+    quantity, unit = map(cols.text, preferred)
+    other, other_unit = map(cols.text, fallback)
+    choose_other = (f"{other} IS NOT NULL AND ({quantity} IS NULL OR "
+                    f"({unit} IS NULL AND {other_unit} IS NOT NULL))")
+    return (
+        f"cl_money(CASE WHEN {choose_other} THEN {other} ELSE {quantity} END)",
+        f"CASE WHEN {choose_other} THEN {other_unit} WHEN {quantity} IS NOT NULL THEN {unit} "
+        f"ELSE coalesce({unit}, {other_unit}) END",
+    )
+
+
 @dataclass
 class Mapping:
     """SQL expressions producing the canonical columns for one source."""

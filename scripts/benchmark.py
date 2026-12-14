@@ -21,6 +21,7 @@ from pathlib import Path
 import duckdb
 
 from cloudleak.fixtures import AWS_HEADER
+from cloudleak.providers.base import sql_str
 
 
 def generate(path: Path, rows: int) -> None:
@@ -51,7 +52,7 @@ def generate(path: Path, rows: int) -> None:
         "resource_tags": "CASE WHEN i % 3 = 0 THEN '{\"user_team\": \"t' || (i % 20) || '\"}' ELSE '' END",
     })
     select = ", ".join(f"{v} AS \"{k}\"" for k, v in exprs.items())
-    duckdb.sql(f"COPY (SELECT {select} FROM range({rows}) t(i)) TO '{path}' (HEADER, COMPRESSION gzip)")
+    duckdb.sql(f"COPY (SELECT {select} FROM range({rows}) t(i)) TO {sql_str(str(path))} (HEADER, COMPRESSION gzip)")
 
 
 def timed(cmd: list[str]) -> dict:

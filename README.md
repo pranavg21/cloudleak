@@ -176,6 +176,11 @@ command that changes infrastructure.
 resource IDs, descriptions, service and SKU labels, regions, customer-defined tag headers, and tag keys
 and values receive keyed aliases. Repeated values have the same HMAC-derived suffix under the same key.
 
+For Parquet inputs, `redact` exits 2 if a billed amount or credit uses floating-point storage.
+The CSV bundle cannot preserve that precision information. Request an exact decimal or text
+export from the provider. Converting a rounded value to text yourself cannot restore lost precision.
+Floating-point usage quantities alone do not block redaction.
+
 The explicit column registry keeps numeric amounts and quantities, dates, recognized currency codes and
 billing categories. Structured GCP credits retain each amount. Unknown columns stop publication unless
 you choose `--drop-unclassified`. Diagnostics and the dropped-column inventory use column positions.
