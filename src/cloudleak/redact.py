@@ -433,6 +433,12 @@ def redact(paths: list[str], output: str, *, key_file: str | None = None, drop_u
         _check_output(out, key_path, sources, force)
         if any(_overlap(key_path.resolve(), p.resolve()) for p in sources):
             raise InputError("redaction key overlaps an input")
+        # CSV cannot carry the precision evidence used by invoice reconciliation.
+        if any(s.file.fmt == "parquet" for s in ws.sources) and ws.scalar(
+            "SELECT 1 FROM items WHERE billed_precision IS DISTINCT FROM 'decimal' LIMIT 1"
+        ):
+            raise InputError("Cannot redact a Parquet floating-point billed amount or credit into CSV.",
+                             hint="Request an exact decimal or text export from the billing system.")
         plans = []
         for s in ws.sources:
             plan = {c: classify(c) for c in s.columns if c != "__cl_row"}

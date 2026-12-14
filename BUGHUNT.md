@@ -1,11 +1,12 @@
 # CloudLeak bug hunt · 14 December 2026
 
-Base `d3db102` on main. The code under test is `9ae5ccc` on local branch
-`audit/bughunt-dec14`. All billing inputs are synthetic.
+Base `d3db102` on main. The initial audit tested `9ae5ccc` on `audit/bughunt-dec14`.
+All billing inputs are synthetic.
 
-**Release decision — hold.** Fourteen defects have fixes. Redaction still loses
-floating-point precision evidence on Parquet exports. Until a policy is chosen,
-perform invoice reconciliation on the original export.
+**All 15 confirmed defects have fixes.** The approved redaction policy now rejects
+floating-point Parquet billed amounts and credits. For older CSV bundles created
+from Parquet, compare invoices against the original exports. The data lost by
+previous conversions cannot be recovered from those CSVs.
 
 ## System map
 
@@ -36,7 +37,7 @@ so the separate CLI and installed wheel runs do not contribute to it.
 | `sources`, `engine`, `money` | done | File selection, manifests, gzip, Parquet, exact amounts and UTC. Ingest, literal export and precision tests |
 | `providers/__init__`, `base`, `aws`, `azure`, `focus`, `gcp` | done | Detection, aliases, fallback ordering, cost and usage expressions. Export shape and quantity tests |
 | `doctor`, `reconcile` | done | Scope, delivery, finality, validation and tolerance. Delivery, invoice and doctor tests |
-| `publication`, `redact` | done | POSIX report staging, rollback, keys, output permissions and round trips. Operational integrity and redaction tests. See open defect |
+| `publication`, `redact` | done | POSIX report staging, rollback, keys, output permissions and round trips. Operational integrity, redaction and precision tests |
 | `analysis`, `diff`, `variance` | done | Aggregates, period selection, deltas, units and attribution. Variance, diff and report decision tests |
 | `rules`, `findings` | done | Evidence grouping, labels and printed commands. Finding and grouped-quantity tests |
 | `report`, `render/__init__`, `render/formats`, `render/html`, `schemas/__init__`, `schemas/{finding,report}.v1.schema.json` | done | JSON contract, HTML, text, Markdown, CSV, SARIF and JUnit consumers. Formatting, schema and report tests |
@@ -85,19 +86,26 @@ per-fix commits in the verification table. The tests preceded the fixes.
 | 12 | Medium · render/formats.py:255–266 | A vertical tab in a payer ID produced exit 0 and malformed JUnit XML. Control characters in messages and remediation had the same effect. | Encode XML 1.0 forbidden characters as visible escapes after markup generation. Both test_junit_controls.py cases parse the result. |
 | 13 | Medium · scripts/benchmark.py:54 | Writing one synthetic row under Ann's results raised an unterminated string literal from COPY. | Use the existing SQL string quoting helper. test_benchmark_path.py passed on DuckDB 1.3.0 and 2.0.1 and both benchmark subprocesses returned 0. |
 
-## Open critical defect · precision loss during redaction
+## Finding 15 · critical · precision loss during redaction
 
 Critical · redact.py:457–463, engine.py:213–240, reconcile.py:182,224–225,277.
 Redacting Parquet to a text CSV removes the binary precision evidence used in invoice reconciliation.
 On a synthetic AWS export with DOUBLE 10.01, the original said not_conclusive, but the CSV said match.
 For 9007199254740993 stored as DOUBLE 9007199254740992, comparison to 9007199254740992 returned
 exit 2 on the original and match on the shared CSV. The expected outcome is never stronger than
-the source. The reproduction is `parquet-precision.py` in the evidence archive. Until resolved, run invoice
-comparisons on the original export. Approval requested to reject floating-point billed values and
-credits before redaction publishes anything. A versioned precision marker would require a format
-decision. No change to accepted Parquet input or the bundle format was made for this issue.
+the source. The original reproduction is `parquet-precision.py` in the initial evidence archive.
 
-## Verification record
+The approved fix checks the same row-level precision evidence used by reconciliation,
+including GCP credit amounts. It checks all input rows before creating a key or staging a
+bundle. An approximate billed amount stops the whole batch with exit 2 even with `--force`
+and `--drop-unclassified`. An existing ZIP stays intact. Exact decimal bills with
+floating-point usage remain supported. Neither the bundle format nor reconciliation changed.
+
+In `tests/test_redaction_precision.py`, four cases incorrectly succeeded before the change.
+The decimal control passed. All five passed after the change on DuckDB 1.3.0, 1.3.2 and 2.0.1.
+Replaying the two original examples now returns exit 2 from redaction in both cases.
+
+## Initial verification record
 
 | Check | d3db102 | 9ae5ccc |
 |---|---|---|
@@ -171,15 +179,15 @@ python scripts/benchmark.py --rows 500 --out /tmp/cloudleak-check-500
 
 The baseline replay copied only the 14 new test modules into a clean archive of d3db102 and ran
 them with that archive's `src` on PYTHONPATH. The original tests are unchanged.
-The 56 cases also passed on DuckDB 1.3.2, the version pinned by CI's oldest-DuckDB job. For the open
-defect, run `PYTHONPATH=src:. python /path/to/parquet-precision.py` on Linux in the checkout.
+The 56 cases also passed on DuckDB 1.3.2, the version pinned by CI's oldest-DuckDB job. To replay the
+original precision defect, run `PYTHONPATH=src:. python /path/to/parquet-precision.py` on Linux in the checkout.
 
 ## Residual uncertainty and design recommendations
 
 The 15-second synthetic redaction test at `tests/test_audit_regressions.py:152` exceeded its
 limit in three concurrent intermediate runs. Timings were 17.85 s on 3503951, 17.57 s on
 4e86f06 and 15.62 s on 2d15e6a. The threshold and test code were left intact. The baseline and
-final coverage runs passed. CPU contention is a suspected cause. A controlled comparison
+initial audit coverage runs passed. CPU contention is a suspected cause. A controlled comparison
 using the same revision at different worker counts and recording CPU usage would distinguish
 contention from a persistent slowdown. The other UNVERIFIED items above describe test boundaries.
 
