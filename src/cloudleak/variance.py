@@ -175,7 +175,14 @@ def principal_periods(ws: Workspace, source_ids: list[int] | None = None) -> lis
 def choose_periods(ws: Workspace, base: str | None, current: str | None,
                    base_sources: list[int] | None = None, current_sources: list[int] | None = None) -> tuple[str, str]:
     explicit = base is not None or current is not None
-    if base is None or current is None:
+    if base is None and current is not None:
+        candidates = principal_periods(ws, base_sources)
+        prior = [period for period in candidates if period < current]
+        if not prior:
+            raise InputError(f"no earlier billing period for {current}",
+                             hint="Supply an earlier export or select --base explicitly.")
+        base = prior[-1]
+    elif base is None or current is None:
         if base_sources is not None and current_sources is not None:
             b, c = principal_periods(ws, base_sources), principal_periods(ws, current_sources)
             if (not base and not b) or (not current and not c):
