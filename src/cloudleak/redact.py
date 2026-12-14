@@ -338,13 +338,18 @@ def _credits(value: str) -> str:
     return json.dumps(output, separators=(",", ":"))
 
 
+def _trimmed(column: str) -> str:
+    # Match Columns.text before classifying values. str.strip also removes
+    # tabs and newlines, which DuckDB treats as significant.
+    return f"TRIM({quote_ident(column)})"
+
+
 def _cell(column: str, action: str, value: str | None, aliaser: Aliaser) -> str:
     if value is None or value == "":
         return ""
     n = norm(column)
     v = str(value)
     if action == "SAFE":
-        v = v.strip()
         if not _structured(n, v):
             raise RedactionLeakError(f"unreadable structured value in {n}")
         return v
@@ -354,7 +359,7 @@ def _cell(column: str, action: str, value: str | None, aliaser: Aliaser) -> str:
         return _credits(v)
     if v.lower() in PUBLIC.get(n, ()):
         return v
-    return aliaser.alias(kind_for(column) if action == "PSEUDO" else "text", v.strip())
+    return aliaser.alias(kind_for(column) if action == "PSEUDO" else "text", v)
 
 
 def _header(column: str, aliaser: Aliaser) -> str:
@@ -457,7 +462,7 @@ def redact(paths: list[str], output: str, *, key_file: str | None = None, drop_u
                     w = csv.writer(fh, lineterminator="\n")
                     w.writerow(headers)
                     cur = ws.con.execute(
-                        f"SELECT {', '.join(map(quote_ident, kept))} FROM {quote_ident(s.table)} ORDER BY __cl_row")
+                        f"SELECT {', '.join(map(_trimmed, kept))} FROM {quote_ident(s.table)} ORDER BY __cl_row")
                     while batch := cur.fetchmany(5000):
                         for row in batch:
                             w.writerow([_cell(c, plan[c], v, aliaser) for c, v in zip(kept, row)])
@@ -626,9 +631,13 @@ def build_resolver(paths: list[str], key_file: str | None, *, memory_limit: str 
                 if action not in {"PSEUDO", "TEXT", "TAGS", "UNCLASSIFIED", "CREDITS"}:
                     continue
                 _header(c, aliaser)
-                cur = ws.con.execute(f"SELECT DISTINCT {quote_ident(c)} FROM {quote_ident(s.table)}")
+                cur = ws.con.execute(
+                    f"SELECT DISTINCT {_trimmed(c)}, {quote_ident(c)} FROM {quote_ident(s.table)}")
                 while batch := cur.fetchmany(5000):
-                    for (v,) in batch:
+                    for v, raw in batch:
+                        if action == "TAGS" and raw != v:
+                            # Older bundles hashed opaque tags with their original padding.
+                            table.setdefault(aliaser.core(raw), raw)
                         if not v:
                             continue
                         if action in {"PSEUDO", "TEXT", "TAGS"}:
