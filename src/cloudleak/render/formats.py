@@ -153,16 +153,19 @@ def markdown(report: dict) -> str:
                 md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
         out += [f"| {b['label']} | {display_exact(D(b['amount']), br['currency'])} |" for b in br["bridge"]
                 if D(b["amount"]) != 0]
-    sig = [f for f in report["findings"] if f["classification"] == "billing_signature_candidate"]
-    out += ["", "## Billing-signature findings (Level 2)", "",
-            "Each amount uses the cost basis shown. Verify the billing signal before acting.", "",
-            "| Rule | Provider | Period | Resource / scope | Observed | Owner |", "|---|---|---|---|---:|---|"]
-    for f in sig[:100]:
-        owner = owner_label(f.get("owner_routing"))
-        out.append(f"| {f['rule_id']} {md(f['title'])} | {f['provider']} | {f['billing_period']} | "
-                   f"`{md(f.get('resource_id') or f.get('sub_account_id') or '-')}` | "
-                   f"{display(D(f['financials']['observed_cost']), f['currency'])} "
-                   f"{f['financials']['cost_basis']} | {md(owner)} |")
+    if report["run"]["command"] == "audit":
+        sig = [f for f in report["findings"] if f["classification"] == "billing_signature_candidate"]
+        out += ["", "## Billing-signature findings (Level 2)", "",
+                "Each amount uses the cost basis shown. Verify the billing signal before acting.", "",
+                "| Rule | Provider | Period | Resource / scope | Observed | Owner |", "|---|---|---|---|---:|---|"]
+        for f in sig[:100]:
+            owner = owner_label(f.get("owner_routing"))
+            out.append(f"| {f['rule_id']} {md(f['title'])} | {f['provider']} | {f['billing_period']} | "
+                       f"`{md(f.get('resource_id') or f.get('sub_account_id') or '-')}` | "
+                       f"{display(D(f['financials']['observed_cost']), f['currency'])} "
+                       f"{f['financials']['cost_basis']} | {md(owner)} |")
+    else:
+        out += ["", "Billing signatures were not evaluated. Run `cloudleak audit` to check."]
     if report.get("doctor"):
         bad = [c for c in report["doctor"]["results"] if c["status"] in ("WARN", "FAIL")]
         out += ["", f"## Data quality: {report['doctor']['status']}", ""]
