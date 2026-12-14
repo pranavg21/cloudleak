@@ -117,8 +117,10 @@ def build(cols: Columns) -> Mapping:
         ),
         charge_class=c.text("charge_class"),
         service=c.text("service_name"),
-        sku=c.text("sku_meter", "charge_description", "service_subcategory", "sku_id"),
-        sku_detail=c.text("charge_description", "sku_id"),
+        # Retain both labels for signature matching, and the actual ID for variance.
+        sku=(f"coalesce(nullif(concat_ws(' ', {c.text('sku_meter')}, {c.text('charge_description')}), ''), "
+             f"{c.text('service_subcategory', 'sku_id')})"),
+        sku_detail=c.text("sku_id"),
         resource_id=c.text("resource_id"),
         region=c.text("region_id", "region_name", "region"),
         usage_quantity=quantity,

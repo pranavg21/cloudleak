@@ -234,19 +234,21 @@ def compute(ws: Workspace, base: str, current: str, *, top: int = 12,
     rows = ws.rows(f"""
         SELECT currency, cost_basis, billing_period AS p, provider, billing_account_id, sub_account_id,
                any_value(sub_account_name) AS sub_account_name,
-               service, sku,
+               service, CASE WHEN starts_with(dataset, 'focus_') OR starts_with(dataset, 'gcp_')
+                             THEN coalesce(sku_detail, sku) ELSE sku END AS variance_sku,
                usage_unit AS unit, charge_category AS cat, any_value(service_category) AS service_category,
                sum(gross_cost) AS gross, sum(cost - gross_cost) AS embedded, sum(cost) AS cost,
                sum(usage_quantity) AS qty, count(usage_quantity) = count(*) AS qty_complete,
                arg_max(tags, cost) AS tags
         FROM valid WHERE {where}
-        GROUP BY currency, cost_basis, billing_period, provider, billing_account_id, sub_account_id, service, sku,
-                 usage_unit, charge_category
+        GROUP BY currency, cost_basis, billing_period, provider, billing_account_id, sub_account_id, service,
+                 variance_sku, usage_unit, charge_category
     """)
     groups: dict[tuple, dict] = defaultdict(lambda: {"b": {}, "c": {}})
     for r in rows:
         side = "b" if r["p"] == base else "c"
-        key = (r["provider"], r["billing_account_id"], r["sub_account_id"], r["service"], r["sku"], r["unit"], r["cat"])
+        key = (r["provider"], r["billing_account_id"], r["sub_account_id"], r["service"],
+               r["variance_sku"], r["unit"], r["cat"])
         groups[(r["currency"], r["cost_basis"])]["b" if side == "b" else "c"][key] = r
 
     bridges = []
