@@ -14,6 +14,9 @@ All notable changes are documented here. This project uses semantic versioning; 
   `WARN completeness unverified`, including next to a reconcile match. The exit code stays 0 by default;
   `--require-complete` on doctor, audit and reconcile exits 1 instead. Reconciliation's `delivery_completeness`
   value `partitions_checked` is now `verified`.
+- An input file that changes between hashing and the end of loading (a download or sync still writing, a
+  file replaced) stops the run with exit 2. Previously the report could record one file's SHA-256 next
+  to totals read from different bytes.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

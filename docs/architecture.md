@@ -6,7 +6,8 @@ runs inside one local trust boundary: no cloud credentials, no network, no servi
 ```text
  exports (.csv, .csv.gz, .parquet, manifests)
         │
- Zone 1 │ sources.py   discover · SHA-256 · gzip bomb/truncation guard · parse manifests
+ Zone 1 │ sources.py   discover · stat fingerprint + SHA-256 · gzip bomb/truncation guard · parse manifests
+        │              (engine re-checks every fingerprint after loading: a changed file exits 2)
         ▼
  Zone 2 │ engine.py    DuckDB (memory budget, spill dir, file sandbox, no extensions, UTC, locked config)
         │              raw tables, all VARCHAR ──► provider adapters (SQL) ──► canonical line items

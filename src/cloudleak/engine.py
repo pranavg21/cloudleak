@@ -33,7 +33,7 @@ from cloudleak.providers import ADAPTERS, detect
 from cloudleak.providers import azure as azure_adapter
 from cloudleak.providers import gcp as gcp_adapter
 from cloudleak.providers.base import CANONICAL_TYPES, Columns, Mapping, norm, quote_ident, sql_str
-from cloudleak.sources import Discovery, SourceFile, discover
+from cloudleak.sources import Discovery, SourceFile, discover, file_fingerprint
 
 _RESOURCE_ERRORS = (duckdb.OutOfMemoryException, duckdb.PermissionException, duckdb.IOException)
 
@@ -307,7 +307,12 @@ class Workspace:
                 partitions, _ = manifest.match_partitions(self.discovery.files)
                 for file in partitions.values():
                     manifest_bases.setdefault(file.source_id, set()).add(manifest.cost_basis)
-        self.sources = [self._load(src, manifest_bases.get(src.source_id, set())) for src in self.discovery.files]
+        try:
+            self.sources = [self._load(src, manifest_bases.get(src.source_id, set())) for src in self.discovery.files]
+        except InputError:
+            self._require_unchanged_inputs()  # a concurrent write is the better explanation for a read error
+            raise
+        self._require_unchanged_inputs()
         unknown = [s for s in self.sources if s.mapping is None]
         if unknown and not allow_unknown:
             names = ", ".join(s.file.display_name for s in unknown)
@@ -323,6 +328,23 @@ class Workspace:
         else:
             self._check_dataset_overlap([s.file.source_id for s in self.recognized])
         self.con.execute("SET lock_configuration = true")
+
+    def _require_unchanged_inputs(self) -> None:
+        """The recorded SHA-256 must describe the bytes DuckDB read. A file that changed after discovery
+        fingerprinted it (a download or sync still writing, a file replaced) would make the report's hash
+        and its totals describe different data."""
+        for src in self.discovery.files:
+            try:
+                now = file_fingerprint(src.path.stat())
+            except OSError as exc:
+                raise InputError(f"{src.display_name}: changed while CloudLeak was reading it "
+                                 f"({exc.strerror or 'no longer readable'})",
+                                 hint="Wait until the download or sync has finished, then run again.") from exc
+            if now != src.fingerprint:
+                raise InputError(
+                    f"{src.display_name}: changed while CloudLeak was reading it (its size, modification time or "
+                    "file identity differ from when it was hashed)",
+                    hint="Wait until the download or sync has finished, then run again.")
 
     # -- loading -----------------------------------------------------------
     def _load(self, src: SourceFile, manifest_bases: set[str]) -> LoadedSource:
