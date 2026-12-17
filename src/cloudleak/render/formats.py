@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
-import re
 from decimal import Decimal
-from xml.sax.saxutils import escape as xml_escape
 
 from cloudleak.analysis import (
     overall_completeness,
@@ -16,8 +14,8 @@ from cloudleak.analysis import (
     totals_finality,
 )
 from cloudleak.money import display, display_exact
+from cloudleak.render import escape as esc
 
-NUMERIC = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "INFO": 2, "PASS": 3, "SKIP": 4}
 
 
@@ -54,12 +52,8 @@ def owner_label(owner: dict | None) -> str:
     return "unattributed"
 
 
-def safe_cell(value: object) -> str:
-    """OWASP CSV injection: prefix text that a spreadsheet would execute as a formula."""
-    text = "" if value is None else str(value)
-    if text and text[0] in "=+-@\t\r" and not NUMERIC.match(text):
-        return "'" + text
-    return text
+safe_cell = esc.csv_cell
+md = esc.markdown
 
 
 # ------------------------------------------------------------------ text
@@ -76,15 +70,16 @@ def doctor_text(report: dict, *, verbose: bool = False, color: bool = False) -> 
         if not verbose and r["status"] in ("PASS", "SKIP"):
             continue
         scope = "" if r["scope"] == "all inputs" else f" [{r['scope']}]"
-        lines.append(f"{tag(r['status'])} {r['check_id']}{scope}: {r['message']}")
+        message = esc.text(f"{r['check_id']}{scope}: {r['message']}")
+        lines.append(f"{tag(r['status'])} {message}")
         if r.get("remediation") and r["status"] in ("WARN", "FAIL"):
-            lines.append(f"       fix: {r['remediation']}")
+            lines.append(f"       fix: {esc.text(r['remediation'])}")
     c = d["counts"]
     lines += ["", f"Result: {d['status']} ({c['FAIL']} fail, {c['WARN']} warn, {c['INFO']} info, "
                   f"{c['PASS']} pass, {c['SKIP']} skip)"]
     if not verbose and c["PASS"]:
         lines.append("Passing checks hidden; use --verbose to list them.")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n"  # data was escaped above; the status tags carry this tool's own colors
 
 
 def audit_text(report: dict) -> str:
@@ -117,7 +112,7 @@ def audit_text(report: dict) -> str:
         c = report["doctor"]["counts"]
         lines += ["", f"Data quality: {report['doctor']['status']} ({c['FAIL']} fail, {c['WARN']} warn). "
                       "Run `cloudleak doctor` for details."]
-    return "\n".join(lines) + "\n"
+    return esc.text_lines(lines)
 
 
 # -------------------------------------------------------------- markdown
@@ -162,7 +157,7 @@ def markdown(report: dict) -> str:
         out += ["> **Synthetic test data.**", ""]
     pre = [p for p in report["periods"] if p["finality"] == "preliminary_estimate"]
     if pre:
-        out += ["> **Preliminary estimate:** " + ", ".join(f"{p['provider']} {p['billing_period']}" for p in pre)
+        out += ["> **Preliminary estimate:** " + ", ".join(md(f"{p['provider']} {p['billing_period']}") for p in pre)
                 + " not finalized.", ""]
     for line in completeness_lines(report["periods"]):
         out += [f"> **{md(line)}**", ""]
@@ -179,12 +174,13 @@ def markdown(report: dict) -> str:
     complete = totals_completeness(report["periods"])
     for t in report["totals"]:
         key = (t["provider"], t["billing_period"], t["currency"], t["cost_basis"])
-        out.append(f"| {md(t['provider'])} | {t['billing_period']} | {t['cost_basis']} | {fin.get(key, 'unknown')} | "
-                   f"{complete.get(key, 'unverified')} | {display(D(t['total']), t['currency'])} |")
+        out.append(f"| {md(t['provider'])} | {md(t['billing_period'])} | {md(t['cost_basis'])} | "
+                   f"{fin.get(key, 'unknown')} | {complete.get(key, 'unverified')} | "
+                   f"{md(display(D(t['total']), t['currency']))} |")
     for br in report.get("variance") or []:
-        out += ["", f"## {br['base_period']} → {br['current_period']} ({br['currency']}, {br['cost_basis']})", "",
-                md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
-        out += [f"| {b['label']} | {display_exact(D(b['amount']), br['currency'])} |" for b in br["bridge"]
+        heading = f"{br['base_period']} → {br['current_period']} ({br['currency']}, {br['cost_basis']})"
+        out += ["", f"## {md(heading)}", "", md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
+        out += [f"| {md(b['label'])} | {md(display_exact(D(b['amount']), br['currency']))} |" for b in br["bridge"]
                 if D(b["amount"]) != 0]
     if report["run"]["command"] == "audit":
         sig = [f for f in report["findings"] if f["classification"] == "billing_signature_candidate"]
@@ -193,10 +189,10 @@ def markdown(report: dict) -> str:
                 "| Rule | Provider | Period | Resource / scope | Observed | Owner |", "|---|---|---|---|---:|---|"]
         for f in sig[:100]:
             owner = owner_label(f.get("owner_routing"))
-            out.append(f"| {f['rule_id']} {md(f['title'])} | {f['provider']} | {f['billing_period']} | "
-                       f"`{md(f.get('resource_id') or f.get('sub_account_id') or '-')}` | "
-                       f"{display(D(f['financials']['observed_cost']), f['currency'])} "
-                       f"{f['financials']['cost_basis']} | {md(owner)} |")
+            observed = f"{display(D(f['financials']['observed_cost']), f['currency'])} {f['financials']['cost_basis']}"
+            out.append(f"| {f['rule_id']} {md(f['title'])} | {md(f['provider'])} | {md(f['billing_period'])} | "
+                       f"{md(f.get('resource_id') or f.get('sub_account_id') or '-')} | {md(observed)} | "
+                       f"{md(owner)} |")
     else:
         out += ["", "Billing signatures were not evaluated. Run `cloudleak audit` to check."]
     if report.get("doctor"):
@@ -205,10 +201,6 @@ def markdown(report: dict) -> str:
         out += [f"- **{c['status']}** `{c['check_id']}` {md(c['scope'])}: {md(c['message'])}" for c in bad]
     out += ["", "## Limitations", ""] + [f"- {md(x)}" for x in report.get("limitations", [])]
     return "\n".join(out) + "\n"
-
-
-def md(text: object) -> str:
-    return str("" if text is None else text).replace("|", "\\|").replace("\n", " ").replace("<", "&lt;")
 
 
 # ------------------------------------------------------------------- csv
@@ -303,22 +295,20 @@ def junit(report: dict) -> str:
            f'<testsuite name="cloudleak.doctor" tests="{len(results)}" failures="{fails}" errors="0" '
            f'skipped="{skips}">',
            f'<properties><property name="warnings" value="{warns}"/>'
-           f'<property name="run_id" value="{xml_escape(report["run"]["report_run_id"])}"/>'
+           f'<property name="run_id" value="{esc.xml(report["run"]["report_run_id"])}"/>'
            f'<property name="completeness" value="{overall_completeness(report.get("periods") or [])}"/>'
            "</properties>"]
     for i, r in enumerate(results):
-        name = xml_escape(f"{r['check_id']} {r['title']} [{r['scope']}]", {'"': "&quot;"})
-        out.append(f'<testcase classname="cloudleak.{r["category"]}" name="{name}" time="0">')
-        msg = xml_escape(r["message"], {'"': "&quot;"})
+        name = esc.xml(f"{r['check_id']} {r['title']} [{r['scope']}]")
+        out.append(f'<testcase classname="cloudleak.{esc.xml(r["category"])}" name="{name}" time="0">')
+        msg = esc.xml(r["message"])
         if r["status"] == "FAIL":
-            out.append(f'<failure message="{msg}" type="FAIL">{xml_escape(r.get("remediation") or "")}</failure>')
+            out.append(f'<failure message="{msg}" type="FAIL">{esc.xml(r.get("remediation") or "")}</failure>')
         elif r["status"] == "SKIP":
             out.append(f'<skipped message="{msg}"/>')
         elif r["status"] == "WARN":
-            out.append(f"<system-out>WARN: {xml_escape(r['message'])}</system-out>")
+            out.append(f"<system-out>WARN: {msg}</system-out>")
         out.append("</testcase>")
         del i
     out += ["</testsuite>", "</testsuites>"]
-    # XML escaping leaves these XML 1.0 forbidden characters intact.
-    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]",
-                  lambda m: ascii(m[0])[1:-1], "\n".join(out) + "\n")
+    return "\n".join(out) + "\n"

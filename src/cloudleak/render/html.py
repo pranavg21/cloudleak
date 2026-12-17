@@ -8,10 +8,10 @@ Every value from the export is HTML-escaped.
 from __future__ import annotations
 
 from decimal import Decimal
-from html import escape
 
 from cloudleak.analysis import totals_completeness, totals_finality
 from cloudleak.money import display, display_exact, money_context
+from cloudleak.render import escape as esc
 from cloudleak.render.formats import completeness_lines, invoice_rows, owner_label
 from cloudleak.report import CAN_CANNOT, ISSUES_URL
 
@@ -76,8 +76,7 @@ def _driver_label(driver: str) -> str:
     return label if base == driver else label + " and credits"
 
 
-def e(v: object) -> str:
-    return escape("" if v is None else str(v), quote=True)
+e = esc.html
 
 
 def D(v: object) -> Decimal:

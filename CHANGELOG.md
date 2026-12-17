@@ -17,6 +17,11 @@ All notable changes are documented here. This project uses semantic versioning; 
 - An input file that changes between hashing and the end of loading (a download or sync still writing, a
   file replaced) stops the run with exit 2. Previously the report could record one file's SHA-256 next
   to totals read from different bytes.
+- Export values can no longer inject terminal escape sequences or Markdown links. Each output format has
+  one escaping function. Terminal text, Markdown, HTML, CSV and JUnit show control characters and
+  bidirectional overrides visibly (`\x1b`), so a resource ID can no longer clear the screen or forge a
+  `MATCH` line. Markdown escapes `[`, `]`, backticks, `|` and `<`; JSON escapes DEL, C1 and bidi controls
+  losslessly. Error messages, `resolve` output and the redaction report use the same functions.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

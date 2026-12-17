@@ -25,6 +25,7 @@ from cloudleak._version import __version__
 from cloudleak.engine import Workspace
 from cloudleak.errors import InputError, RedactionLeakError
 from cloudleak.providers.base import norm, quote_ident
+from cloudleak.render.escape import json_dumps
 
 # ---------------------------------------------------------------- patterns
 PATTERNS: dict[str, re.Pattern] = {
@@ -478,7 +479,7 @@ def redact(paths: list[str], output: str, *, key_file: str | None = None, drop_u
                                                dropped))
             report.aliased_values = len(aliaser.cores)
             with _private_file(bundle / "REDACTION_REPORT.json", "x", encoding="utf-8") as fh:
-                json.dump(report.to_dict(), fh, indent=2, sort_keys=True)
+                fh.write(json_dumps(report.to_dict(), indent=2, sort_keys=True))
                 fh.write("\n")
             candidate = bundle
             if out.suffix.lower() == ".zip":
@@ -656,7 +657,8 @@ def build_resolver(paths: list[str], key_file: str | None, *, memory_limit: str 
     return table
 
 
-def resolve_text(text: str, table: dict[str, str]) -> tuple[str, int, int]:
+def resolve_text(text: str, table: dict[str, str], *, escape=lambda value: value) -> tuple[str, int, int]:
+    """Replace aliases with original values, passing each original through ``escape`` for its output."""
     found = unresolved = 0
 
     def sub(m: re.Match) -> str:
@@ -664,7 +666,7 @@ def resolve_text(text: str, table: dict[str, str]) -> tuple[str, int, int]:
         core = m.group(0).split("-", 1)[1]
         if core in table:
             found += 1
-            return table[core]
+            return escape(table[core])
         unresolved += 1
         return m.group(0)
 

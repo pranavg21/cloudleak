@@ -18,6 +18,7 @@ from pathlib import Path
 
 from cloudleak._version import __version__
 from cloudleak.errors import EXIT_FINDINGS, EXIT_INPUT, EXIT_OK, CloudLeakError, InputError
+from cloudleak.render import escape as esc
 
 EPILOG = ("Runs entirely offline. No cloud credentials, no telemetry, no network access.\n"
           "Report a provider schema quirk using synthetic headers: "
@@ -60,7 +61,7 @@ def _render(kind: str, report: dict) -> str:
             return formats.variance_csv(report)
         return formats.findings_csv(report)
     if kind == "sarif":
-        return json.dumps(formats.sarif(report), indent=2, sort_keys=True) + "\n"
+        return esc.json_dumps(formats.sarif(report), indent=2, sort_keys=True) + "\n"
     if kind == "junit":
         if not report.get("doctor"):
             raise InputError("JUnit output is available for doctor results only")
@@ -92,7 +93,7 @@ def _emit_outputs(args, report: dict, *workspaces) -> None:
 
 def _say(args, msg: str) -> None:
     if not getattr(args, "quiet", False):
-        print(msg, file=sys.stderr)
+        print(esc.text(msg), file=sys.stderr)
 
 
 def _color(args) -> bool:
@@ -200,8 +201,9 @@ def cmd_variance(args) -> int:
                      "top": args.top}
         report = rpt.build(ws, command="variance", args=arguments, findings=findings, bridges=bridges, where=where)
         _emit_outputs(args, report, ws)
-        _stdout(args, report, lambda r: "".join(f"{line}\n\n" for line in completeness_lines(r["periods"]))
-                + "\n\n".join(b["narrative"] for b in r["variance"]) + "\n")
+        _stdout(args, report, lambda r: esc.text_lines(
+            [line for warning in completeness_lines(r["periods"]) for line in (warning, "")]
+            + [line for i, b in enumerate(r["variance"]) for line in ([""] if i else []) + [b["narrative"]]]))
     return EXIT_OK
 
 
@@ -259,7 +261,7 @@ def cmd_reconcile(args) -> int:
                     lines.append(f"    {k:<28} {v:>20}")
                 for n in r["notes"]:
                     lines.append(f"    note: {n}")
-            return "\n".join(lines) + "\n"
+            return esc.text_lines(lines)
         _stdout(args, report, text)
     if any(r.status in ("difference", "no_rows") for r in results):
         return EXIT_FINDINGS
@@ -290,17 +292,18 @@ def cmd_diff(args) -> int:
             for s in result["scopes"]:
                 if s["status"] == "unchanged":
                     continue
-                print(f"{s['status'].upper():<9} {s['provider']} {s['billing_period']} {s['currency']} "
+                say = esc.text
+                print(say(f"{s['status'].upper():<9} {s['provider']} {s['billing_period']} {s['currency']} "
                       f"({s['cost_basis']}): {s['before_total']} -> {s['after_total']} (delta {s['delta']}; rows "
                       f"{s['before_rows']:,} -> {s['after_rows']:,}; finality {s['before_finality']} -> "
                       f"{s['after_finality']}; completeness {s['before_completeness']} -> "
-                      f"{s['after_completeness']})")
+                      f"{s['after_completeness']})"))
                 for dim in ("by_charge_category", "by_service", "by_account"):
                     for change in s[dim][:6]:
-                        print(f"    {dim[3:]} {change['item']}: {change['before']} -> {change['after']} "
-                              f"({change['delta']})")
+                        print(say(f"    {dim[3:]} {change['item']}: {change['before']} -> {change['after']} "
+                                  f"({change['delta']})"))
                 if s.get("note"):
-                    print(f"    note: {s['note']}")
+                    print(say(f"    note: {s['note']}"))
             if not result["changed_scopes"]:
                 print("No changes to the compared aggregates or invoice coverage.")
     return EXIT_FINDINGS if result["changed_scopes"] and args.fail_on_change else EXIT_OK
@@ -327,7 +330,7 @@ def cmd_resolve(args) -> int:
         text = "\n".join(args.aliases) + "\n"
     else:
         raise InputError("give aliases to resolve or --in FILE")
-    out, found, missing = resolve_text(text, table)
+    out, found, missing = resolve_text(text, table, escape=esc.text)
     sys.stdout.write(out)
     _say(args, f"resolved {found} alias(es)" + (f"; {missing} not found in the given sources" if missing else ""))
     return EXIT_OK if not missing else EXIT_FINDINGS
@@ -525,15 +528,15 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError("--threads must be a positive integer")
         return int(args.func(args))
     except CloudLeakError as exc:
-        print(f"cloudleak: error: {exc}", file=sys.stderr)
+        print(esc.text(f"cloudleak: error: {exc}"), file=sys.stderr)
         if exc.hint:
-            print(f"  hint: {exc.hint}", file=sys.stderr)
+            print(esc.text(f"  hint: {exc.hint}"), file=sys.stderr)
         return exc.exit_code
     except BrokenPipeError:
         return EXIT_OK
     except OSError as exc:
         where = f" {exc.filename}" if getattr(exc, "filename", None) else ""
-        print(f"cloudleak: error: cannot access{where}: {exc.strerror or exc}", file=sys.stderr)
+        print(esc.text(f"cloudleak: error: cannot access{where}: {exc.strerror or exc}"), file=sys.stderr)
         print("  hint: check the path exists and that you can read the inputs and write the output location.",
               file=sys.stderr)
         return EXIT_INPUT
@@ -542,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         import duckdb
         if isinstance(exc, (duckdb.OutOfMemoryException, duckdb.IOException)):
-            print(f"cloudleak: error: the query engine ran out of memory or spill space ({str(exc)[:200]})",
+            print(esc.text(f"cloudleak: error: the query engine ran out of memory or spill space ({str(exc)[:200]})"),
                   file=sys.stderr)
             print("  hint: raise --memory-limit, or point --temp-dir at a disk with more free space.",
                   file=sys.stderr)
@@ -553,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_INPUT
         if os.environ.get("CLOUDLEAK_DEBUG"):
             traceback.print_exc()
-        print(f"cloudleak: internal error: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+        print(esc.text(f"cloudleak: internal error: {type(exc).__name__}: {str(exc)[:300]}"), file=sys.stderr)
         print("  This is a bug. Re-run with CLOUDLEAK_DEBUG=1 and report the traceback (no data rows).",
               file=sys.stderr)
         return EXIT_INPUT
