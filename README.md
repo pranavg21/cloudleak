@@ -53,9 +53,9 @@ Then check it:
 cloudleak --version
 ```
 
-**Upgrading from 0.1.0:** 0.1.1 fixes a `reconcile` result that could report a finalized match while a
+**Upgrading from 0.1.0:** 0.2.0 fixes a `reconcile` result that could report a finalized match while a
 partition listed in the manifest was missing (it now exits 2). Run `pipx upgrade cloudleak-cli`, then read
-the [upgrade notes](CHANGELOG.md#011-2026-12-17): some exit codes and report columns changed.
+the [upgrade notes](CHANGELOG.md#020-2026-12-17): some exit codes and report columns changed.
 
 The PyPI project named `cloudleak` (without `-cli`) is an unrelated package. Releases are published only by
 this repository's release workflow through PyPI trusted publishing, with build provenance you can verify
@@ -208,7 +208,7 @@ Pseudonymized labels can limit analyses that depend on service names, regions, S
 ## Use in CI
 
 ```yaml
-- uses: pranavg21/cloudleak@v0.1.1  # a release tag; pin its commit SHA for an immutable reference
+- uses: pranavg21/cloudleak@v0.2.0  # a release tag; pin its commit SHA for an immutable reference
   with:
     path: exports/
     fail-on: fail
@@ -272,7 +272,7 @@ or done well by others (OpenCost, Infracost, OpenOps, focus_validator, native cl
 
 ## Project status
 
-`0.1.1`, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
+`0.2.0`, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
 intended to stay stable; breaking changes will bump the schema version. The earlier Next.js / FastAPI
 prototype was retired in favor of this CLI; it is preserved in git history at commit `489fbff`.
 
