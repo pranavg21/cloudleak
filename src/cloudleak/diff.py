@@ -35,10 +35,11 @@ def _snapshot(ws: Workspace) -> dict:
         d["by_category"][r["charge_category"]] += r["cost"]
         d["by_service"][r["service"]] += r["cost"]
         d["by_account"][r["account"]] += r["cost"]
-    fin = {(s.provider, s.billing_account_id, s.billing_period, s.currency, s.cost_basis): s.finality
-           for s in period_statuses(ws)}
+    statuses = {(s.provider, s.billing_account_id, s.billing_period, s.currency, s.cost_basis): s
+                for s in period_statuses(ws)}
     for k, d in data.items():
-        d["finality"] = fin.get(k, "unknown")
+        d["finality"] = statuses[k].finality if k in statuses else "unknown"
+        d["completeness"] = statuses[k].completeness if k in statuses else "unverified"
     return data
 
 
@@ -79,6 +80,8 @@ def diff(before: Workspace, after: Workspace) -> dict:
             "before_rows": sb["rows"] if sb else 0, "after_rows": sa["rows"] if sa else 0,
             "before_invoiced_rows": sb["invoiced"] if sb else 0, "after_invoiced_rows": sa["invoiced"] if sa else 0,
             "before_finality": sb["finality"] if sb else None, "after_finality": sa["finality"] if sa else None,
+            "before_completeness": sb["completeness"] if sb else None,
+            "after_completeness": sa["completeness"] if sa else None,
             "by_charge_category": changes["by_category"],
             "by_service": changes["by_service"][:15],
             "by_account": changes["by_account"][:15],

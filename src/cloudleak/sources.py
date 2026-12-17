@@ -90,6 +90,7 @@ class SourceFile:
     encoding: str = "utf-8"
     decompressed_size: int | None = None
     aliases: list[Path] = field(default_factory=list)
+    fingerprint: tuple[int, ...] = ()  # file_fingerprint() taken before the file was first read
 
     @property
     def paths(self) -> list[Path]:
@@ -118,6 +119,12 @@ def _fmt_for(path: Path) -> str | None:
     if name.endswith(".parquet"):
         return "parquet"
     return None
+
+
+def file_fingerprint(info: os.stat_result) -> tuple[int, ...]:
+    """Identity, size and change times. Any write moves the modification time; on POSIX the inode change
+    time also moves when a writer resets the modification time, and a rename-swap changes the inode."""
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _sha256(path: Path) -> str:
@@ -359,7 +366,8 @@ def discover(paths: list[str | os.PathLike], *, max_decompressed: int = 64 << 30
         if fmt == "csv.gz":
             decompressed = _check_gzip(path, size, max_decompressed)
         encoding = _sniff_encoding(path, fmt) if fmt != "parquet" else "binary"
-        source = SourceFile(path, fmt, size, _sha256(path), encoding=encoding, decompressed_size=decompressed)
+        source = SourceFile(path, fmt, size, _sha256(path), encoding=encoding, decompressed_size=decompressed,
+                            fingerprint=file_fingerprint(info))
         files.append(source)
         seen_files[identity] = source
 

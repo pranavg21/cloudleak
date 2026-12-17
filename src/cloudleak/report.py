@@ -135,4 +135,5 @@ def dumps(report: dict) -> str:
         if hasattr(o, "isoformat"):
             return o.isoformat()
         raise TypeError(type(o).__name__)
-    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False, default=default) + "\n"
+    from cloudleak.render.escape import json_dumps
+    return json_dumps(report, indent=2, sort_keys=True, ensure_ascii=False, default=default) + "\n"

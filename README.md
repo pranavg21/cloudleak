@@ -24,7 +24,7 @@ No cloud credentials. No network access. No telemetry. One runtime dependency
 
 | Question | What CloudLeak says |
 | --- | --- |
-| What billed amounts and invoice identifiers does this delivery contain? | **Billing observation** (Level 1). Totals cover the supplied records. The tool reports period finality separately when the export provides evidence. |
+| What billed amounts and invoice identifiers does this delivery contain? | **Billing observation** (Level 1). Totals cover the supplied records. The tool reports period finality when the export provides evidence, and delivery completeness (verified only by a provider manifest) as a separate fact. |
 | Which charges have a billing line that names a pattern: idle public IPv4, NAT processing, unused commitment, extended support, gp2 volumes, snapshot storage, log ingestion, cross-zone transfer? | **Supported hypothesis** (Level 2), with what is unknown, when it could be legitimate, and read-only commands to verify it |
 | Is a resource unused, orphaned or safe to delete? How much would we save? | **Not provable from billing data.** CloudLeak never claims it and never prints a savings figure |
 
@@ -53,9 +53,9 @@ Then check it:
 cloudleak --version
 ```
 
-**For users of 0.1.0:** Run `cloudleak doctor PATH` on the delivery before reconciliation and resolve
-any failed completeness checks. In this release, `reconcile` can report a finalized match even when a
-partition listed in the manifest is missing. The fix on `main` makes reconciliation exit 2 in that case.
+**Upgrading from 0.1.0:** 0.2.0 fixes a `reconcile` result that could report a finalized match while a
+partition listed in the manifest was missing (it now exits 2). Run `pipx upgrade cloudleak-cli`, then read
+the [upgrade notes](CHANGELOG.md#020-2026-12-17): some exit codes and report columns changed.
 
 The PyPI project named `cloudleak` (without `-cli`) is an unrelated package. Releases are published only by
 this repository's release workflow through PyPI trusted publishing, with build provenance you can verify
@@ -100,10 +100,10 @@ cloudleak variance cloudleak-demo/m1 cloudleak-demo/m2 -o brief.html
 
 | Command | Use it to | Exit codes |
 | --- | --- | --- |
-| `cloudleak doctor PATH…` | Check completeness, finality and data quality before trusting a number. `--format junit` / `-o checks.xml` for CI | 0 ok · 1 a check reached `--fail-on` (default `fail`) |
-| `cloudleak audit PATH… -o brief.html` | Full brief: totals, bridge, Level-2 findings, data quality, provenance | 0 · 1 per `--fail-on` (`fail`, `warn`, `findings`, `never`) |
+| `cloudleak doctor PATH…` | Check completeness, finality and data quality before trusting a number. `--format junit` / `-o checks.xml` for CI | 0 ok · 1 a check reached `--fail-on` (default `fail`), or completeness is not verified with `--require-complete` |
+| `cloudleak audit PATH… -o brief.html` | Full brief: totals, bridge, Level-2 findings, data quality, provenance | 0 · 1 per `--fail-on` (`fail`, `warn`, `findings`, `never`) or `--require-complete` |
 | `cloudleak variance BASE CURRENT` | Explain what changed between two periods (or one path holding two). CSV contains the bridge. | 0 · 2 for invalid input or a known delivery error |
-| `cloudleak reconcile PATH --invoice-id ID --total 812.36 --currency USD` | Compare billed amounts. Use `--invoices invoices.csv` for several invoices. | 0 within tolerance (inspect finality and status) · 1 difference or no matching rows · 2 invalid or ambiguous input |
+| `cloudleak reconcile PATH --invoice-id ID --total 812.36 --currency USD` | Compare billed amounts. Use `--invoices invoices.csv` for several invoices. | 0 within tolerance (inspect status, finality and completeness) · 1 difference or no matching rows, or unverified completeness with `--require-complete` · 2 invalid or ambiguous input |
 | `cloudleak diff BEFORE AFTER` | Compare totals by charge category, service and account, row counts, and invoice coverage across deliveries | 0 · 1 with `--fail-on-change` |
 | `cloudleak redact PATH… -o out.zip` | Pseudonymize for sharing; fail-closed | 0 · 2 if the publication checks fail |
 | `cloudleak resolve ALIAS… --source PATH…` | Translate aliases in a consultant's notes back to real IDs, locally | 0 |
@@ -130,12 +130,21 @@ version markers, invoice scope and precision in [`test_invoice_scope_precision.p
 | Google Cloud Billing | Flattened standard/detailed CSV and nested Parquet, including repeated credits and late usage assigned by invoice month | Full 2026 CUD migration and fee-offset handling |
 | FOCUS Cost and Usage | Synthetic normative headers for 1.0–1.4; AWS 1.2 and selected Microsoft 1.0/1.2 export projections | Vendor-wide conformance and complete GCP/OCI delivery coverage |
 
-When a provider manifest is available, include it with the delivery. Reconciliation checks its listed files
-and declared row counts before comparing amounts. Without a manifest the CLI cannot verify that all
-partitions arrived. Reconciliation CSV contains one row per requested invoice comparison. The `delivery_completeness` field identifies whether the supplied
-manifest covered all billed sources in the comparison.
+**Finality and completeness are separate facts.** *Finality* is the provider's invoice state (for AWS, every
+line carries `bill_invoice_id`). *Completeness* is whether every file of the delivery arrived, and only a
+provider manifest can show it. A finalized month with a missing part file is still finalized. Every period
+in every output carries both: `completeness` is `verified` (a manifest lists every contributing file, and
+all its listed files and row counts arrived), `unverified` (no manifest lists some file) or `incomplete`.
+Without a manifest, doctor reports `CL-ING-003` at WARN, the audit, variance and reconcile text print a
+`WARN completeness unverified` line, and reports show the state next to finality. The exit code stays 0;
+add `--require-complete` (doctor, audit, reconcile) to exit 1 instead, or `--fail-on warn` to fail on
+every warning.
 
-A zero reconciliation exit code means the compared amounts agree within tolerance. Inspect the signed difference, status and period finality before treating that result as an invoice close.
+When a provider manifest is available, include it with the delivery. Reconciliation checks its listed files
+and declared row counts before comparing amounts. Reconciliation CSV contains one row per requested invoice
+comparison; its `delivery_completeness` field uses the same values.
+
+A zero reconciliation exit code means the compared amounts agree within tolerance. Inspect the signed difference, status, period finality and completeness before treating that result as an invoice close.
 
 Something not recognized? Open a [schema quirk issue](https://github.com/pranavg21/cloudleak/issues/new?template=schema-quirk.yml)
 with a synthetic example. Replace private header names and values before sharing.
@@ -148,6 +157,8 @@ with a synthetic example. Replace private header names and values before sharing
   excluded currencies and cost bases. Identical charge rows remain separate.
 - **Periods are invoice periods, in UTC.** GCP late usage lands in the invoice month it was billed in. A
   month-over-month percentage across periods of unequal coverage is reported per day, never as a raw spike.
+  A timestamp with any zone other than UTC (`Z`, `UTC`, `Etc/UTC`, `GMT`, `+00:00`) stops the run with exit 2, naming the file,
+  column and value; CloudLeak never shifts it into another day or month.
 - **The bridge closes.** Base total plus every driver equals the current total, exactly; the code
   refuses to emit a bridge that does not.
 - **Deterministic.** The same inputs produce byte-identical JSON (set `SOURCE_DATE_EPOCH` to pin the
@@ -197,10 +208,11 @@ Pseudonymized labels can limit analyses that depend on service names, regions, S
 ## Use in CI
 
 ```yaml
-- uses: pranavg21/cloudleak@main
+- uses: pranavg21/cloudleak@v0.2.0rc1  # a release tag; pin its commit SHA for an immutable reference
   with:
     path: exports/
     fail-on: fail
+    require-complete: "false"  # "true" fails the step unless a provider manifest verifies every file
 ```
 
 The action runs `cloudleak doctor` and writes JUnit XML and SARIF you can upload. Or call the CLI directly:
@@ -223,6 +235,12 @@ with 1,250,000 rows, `--memory-limit 1GB` and two threads, peak process RSS reac
 (1.20 GB). Allow for this overhead when sizing a container.
 
 ## Air-gapped and container use
+
+The image installs a wheel from `dist/` on a digest-pinned base, so build the wheel first:
+
+```bash
+python -m pip install build && python -m build --wheel
+```
 
 ```bash
 docker build -t cloudleak .
@@ -254,7 +272,7 @@ or done well by others (OpenCost, Infracost, OpenOps, focus_validator, native cl
 
 ## Project status
 
-`0.1.0`, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
+`0.2.0rc1`, the release candidate for 0.2.0, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
 intended to stay stable; breaking changes will bump the schema version. The earlier Next.js / FastAPI
 prototype was retired in favor of this CLI; it is preserved in git history at commit `489fbff`.
 

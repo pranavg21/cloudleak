@@ -33,7 +33,7 @@ from cloudleak.providers import ADAPTERS, detect
 from cloudleak.providers import azure as azure_adapter
 from cloudleak.providers import gcp as gcp_adapter
 from cloudleak.providers.base import CANONICAL_TYPES, Columns, Mapping, norm, quote_ident, sql_str
-from cloudleak.sources import Discovery, SourceFile, discover
+from cloudleak.sources import Discovery, SourceFile, discover, file_fingerprint
 
 _RESOURCE_ERRORS = (duckdb.OutOfMemoryException, duckdb.PermissionException, duckdb.IOException)
 
@@ -44,6 +44,11 @@ def _resource_error(exc: duckdb.Error) -> InputError:
         return InputError(reason, hint="Increase --memory-limit or reduce --threads and ensure --temp-dir has space.")
     return InputError(reason, hint="Check file access, permissions and space in --temp-dir.")
 
+
+PERIOD_START_HINT = (
+    "Billing timestamps must be UTC, and a billing period must start at 00:00 UTC on its first day. Converting "
+    "a local midnight to UTC is not a fix: 2026-10-01T00:00:00+05:30 becomes 2026-09-30T18:30:00Z, which is the "
+    "previous month. Re-export the data in UTC from the provider.")
 
 MACROS = [
     gcp_adapter.CREDIT_JSON_MACRO,
@@ -72,8 +77,8 @@ MACROS = [
         THEN TRY_CAST(x AS {SQL_MONEY})
         WHEN regexp_full_match(x, '[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+')
         THEN TRY_CAST(cl_scientific_money(x) AS {SQL_MONEY}) END""",
-    # Timestamps: ISO 8601 (with or without zone), BigQuery's '... UTC',
-    # Azure's MM/DD/YYYY, and compact YYYYMMDD. Zoned values become UTC.
+    # Timestamps: ISO 8601 (zone-less or UTC), BigQuery's '... UTC',
+    # Azure's MM/DD/YYYY, and compact YYYYMMDD.
     """CREATE MACRO cl_parse_ts(x) AS COALESCE(
         CAST(TRY_CAST(x AS TIMESTAMPTZ) AS TIMESTAMP),
         TRY_STRPTIME(x, '%m/%d/%Y'),
@@ -84,6 +89,17 @@ MACROS = [
         TRY_STRPTIME(x, '%Y%m%dT%H%M%SZ'))""",
     """CREATE MACRO cl_ts(x) AS CASE WHEN cl_parse_ts(x) >= TIMESTAMP '0001-01-01'
         AND cl_parse_ts(x) < TIMESTAMP '10000-01-01' THEN cl_parse_ts(x) END""",
+    # The zone designator that follows an ISO 8601 date and time ('' when there is none).
+    """CREATE MACRO cl_ts_zone(x) AS regexp_extract(x,
+        '^[0-9]{4}-?[0-9]{2}-?[0-9]{2}(?:[T ][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2}(?:[.,][0-9]+)?)?)?)?\\s*(.*)$', 1)""",
+    # Billing timestamps are UTC. Only these exact zones are accepted; any other zone is refused at load time
+    # instead of being shifted into another day or month ("NZ" is New Zealand time, not "Z").
+    """CREATE MACRO cl_utc_zone(z) AS z IN ('Z', 'z', 'UTC', 'Etc/UTC', 'GMT',
+                                            '+00', '+0000', '+00:00', '-00', '-0000', '-00:00')""",
+    # The common ISO form (a digit, then Z) skips the regular expression.
+    """CREATE MACRO cl_non_utc_ts(x) AS NOT (right(x, 1) IN ('Z', 'z') AND ascii(right(x, 2)) BETWEEN 48 AND 57)
+        AND cl_ts_zone(x) <> '' AND NOT cl_utc_zone(cl_ts_zone(x))
+        AND cl_parse_ts(x) IS NOT NULL""",
 ]
 
 SERVICE_CATEGORY_SQL = """CASE
@@ -126,6 +142,8 @@ class LoadedSource:
     mapping: Mapping | None
     basis_evidence: str | None = None
     header_issues: list[str] = field(default_factory=list)
+    # (column, rows, first value) for billing period starts that are not 00:00 UTC (doctor reports INFO)
+    period_start_times: list[tuple[str, int, str]] = field(default_factory=list)
 
     @property
     def provider(self) -> str | None:
@@ -299,7 +317,12 @@ class Workspace:
                 partitions, _ = manifest.match_partitions(self.discovery.files)
                 for file in partitions.values():
                     manifest_bases.setdefault(file.source_id, set()).add(manifest.cost_basis)
-        self.sources = [self._load(src, manifest_bases.get(src.source_id, set())) for src in self.discovery.files]
+        try:
+            self.sources = [self._load(src, manifest_bases.get(src.source_id, set())) for src in self.discovery.files]
+        except InputError:
+            self._require_unchanged_inputs()  # a concurrent write is the better explanation for a read error
+            raise
+        self._require_unchanged_inputs()
         unknown = [s for s in self.sources if s.mapping is None]
         if unknown and not allow_unknown:
             names = ", ".join(s.file.display_name for s in unknown)
@@ -315,6 +338,23 @@ class Workspace:
         else:
             self._check_dataset_overlap([s.file.source_id for s in self.recognized])
         self.con.execute("SET lock_configuration = true")
+
+    def _require_unchanged_inputs(self) -> None:
+        """The recorded SHA-256 must describe the bytes DuckDB read. A file that changed after discovery
+        fingerprinted it (a download or sync still writing, a file replaced) would make the report's hash
+        and its totals describe different data."""
+        for src in self.discovery.files:
+            try:
+                now = file_fingerprint(src.path.stat())
+            except OSError as exc:
+                raise InputError(f"{src.display_name}: changed while CloudLeak was reading it "
+                                 f"({exc.strerror or 'no longer readable'})",
+                                 hint="Wait until the download or sync has finished, then run again.") from exc
+            if now != src.fingerprint:
+                raise InputError(
+                    f"{src.display_name}: changed while CloudLeak was reading it (its size, modification time or "
+                    "file identity differ from when it was hashed)",
+                    hint="Wait until the download or sync has finished, then run again.")
 
     # -- loading -----------------------------------------------------------
     def _load(self, src: SourceFile, manifest_bases: set[str]) -> LoadedSource:
@@ -393,7 +433,48 @@ class Workspace:
             mapping = ADAPTERS[name].build(cols)
         if mapping is not None and src.fmt == "parquet":
             _parquet_money_precision(description, mapping)
-        return LoadedSource(src, table, rows, cols.original, name, score, mapping, basis_evidence, issues)
+        period_start_times = []
+        if mapping is not None:
+            self._refuse_non_utc_timestamps(src, table, cols)
+            period_start_times = self._check_period_starts(src, table, cols)
+        return LoadedSource(src, table, rows, cols.original, name, score, mapping, basis_evidence, issues,
+                            period_start_times)
+
+    def _refuse_non_utc_timestamps(self, src: SourceFile, table: str, cols: Columns) -> None:
+        """Converting a local offset would move charges into another day, or a whole file into another month."""
+        for name in cols.original:
+            if name not in cols.timestamp_columns:
+                continue
+            ref = quote_ident(name)
+            row = self.con.execute(
+                f"SELECT {ref} FROM {quote_ident(table)} WHERE cl_non_utc_ts(TRIM({ref})) LIMIT 1").fetchone()
+            if row:
+                raise InputError(
+                    f"{src.display_name}: column {name} has a timestamp with a non-UTC offset: {row[0]!r}",
+                    hint=PERIOD_START_HINT)
+
+    def _check_period_starts(self, src: SourceFile, table: str, cols: Columns) -> list[tuple[str, int, str]]:
+        """A period start on a month's last day, not at midnight, is a local midnight converted to UTC: its
+        month is the previous one, so refuse it. Report other non-midnight starts (Los Angeles time in
+        Google-style FOCUS views: 07:00 or 08:00 UTC on the 1st); their UTC date gives the right month."""
+        found = []
+        for name in cols.original:
+            if name not in cols.period_columns:
+                continue
+            ref = quote_ident(name)
+            shifted, other, sample = self.con.execute(f"""
+                WITH starts AS (SELECT {ref} AS v, cl_ts(TRIM({ref})) AS ts, __cl_row FROM {quote_ident(table)})
+                SELECT arg_min(v, __cl_row) FILTER (WHERE CAST(ts AS DATE) = last_day(ts)),
+                       count(*), arg_min(v, __cl_row)
+                FROM starts WHERE CAST(ts AS TIME) <> TIME '00:00:00'""").fetchone()
+            if shifted is not None:
+                raise InputError(
+                    f"{src.display_name}: column {name} starts a billing period on the last day of a month at "
+                    f"a time other than 00:00 UTC: {shifted!r}. That is a local midnight converted to UTC, and "
+                    "it would assign the period to the previous month.", hint=PERIOD_START_HINT)
+            if other:
+                found.append((name, other, sample))
+        return found
 
     def _root_of(self, path: Path) -> Path:
         for root in sorted(self.discovery.roots, key=lambda r: len(str(r)), reverse=True):

@@ -6,7 +6,8 @@ runs inside one local trust boundary: no cloud credentials, no network, no servi
 ```text
  exports (.csv, .csv.gz, .parquet, manifests)
         │
- Zone 1 │ sources.py   discover · SHA-256 · gzip bomb/truncation guard · parse manifests
+ Zone 1 │ sources.py   discover · stat fingerprint + SHA-256 · gzip bomb/truncation guard · parse manifests
+        │              (engine re-checks every fingerprint after loading: a changed file exits 2)
         ▼
  Zone 2 │ engine.py    DuckDB (memory budget, spill dir, file sandbox, no extensions, UTC, locked config)
         │              raw tables, all VARCHAR ──► provider adapters (SQL) ──► canonical line items
@@ -26,7 +27,8 @@ allocations outside that budget.
 
 **Everything is read as text first.** Type inference is where billing tools quietly lose precision or
 misread `01/02/2026`. CloudLeak loads every column as VARCHAR and casts explicitly: money to
-`DECIMAL(38,12)` (counting what does not parse), timestamps through an explicit list of formats into UTC.
+`DECIMAL(38,12)` (counting what does not parse), timestamps through an explicit list of formats. Timestamps
+must already be UTC: a value with another offset or a named zone stops the load instead of being converted.
 
 **An explicit CSV dialect.** DuckDB's sniffer can choose a dialect under which a malformed file parses
 "successfully" into the wrong columns. CloudLeak reads the header itself and declares delimiter, quoting

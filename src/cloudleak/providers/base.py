@@ -55,6 +55,8 @@ class Columns:
     original: list[str]
     by_norm: dict[str, str] = field(default_factory=dict)
     collisions: list[tuple[str, str]] = field(default_factory=list)
+    timestamp_columns: set[str] = field(default_factory=set)  # source columns read through ts()
+    period_columns: set[str] = field(default_factory=set)  # source columns read through period_ts()
 
     @classmethod
     def from_names(cls, names: list[str]) -> Columns:
@@ -98,8 +100,14 @@ class Columns:
         return NULL_MONEY if expr == NULL_STR else f"cl_money({expr})"
 
     def ts(self, *names: str) -> str:
+        self.timestamp_columns.update(self.by_norm[n] for n in names if n in self.by_norm)
         expr = self.text(*names)
         return "CAST(NULL AS TIMESTAMP)" if expr == NULL_STR else f"cl_ts({expr})"
+
+    def period_ts(self, *names: str) -> str:
+        """A billing period start: a timestamp the loader also checks for a shifted month."""
+        self.period_columns.update(self.by_norm[n] for n in names if n in self.by_norm)
+        return self.ts(*names)
 
     def prefixed(self, prefix: str) -> list[str]:
         return sorted(n for n in self.by_norm if n.startswith(prefix))
@@ -243,7 +251,7 @@ def month_start(expr: str) -> str:
 def native_billing_period(cols: Columns, column: str, charge_start: str) -> str:
     """Infer the month from usage only when the provider date is absent."""
     return (f"CASE WHEN {cols.text(column)} IS NULL THEN {month_start(charge_start)} "
-            f"ELSE {month_start(cols.ts(column))} END")
+            f"ELSE {month_start(cols.period_ts(column))} END")
 
 
 def json_object_from_columns(cols: Columns, names: list[str], key_of) -> str:

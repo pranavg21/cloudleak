@@ -80,7 +80,7 @@ def build(cols: Columns) -> Mapping:
         raise InputError("FOCUS invoice-detail data cannot be summed as cost and usage",
                          hint="Supply the cost-and-usage dataset separately.")
     category = c.text("charge_category")
-    period = c.ts("billing_period_start")
+    period = c.period_ts("billing_period_start")
     charge_start = c.ts("charge_period_start")
     status = c.text("commitment_discount_status")
     pcat = c.text("pricing_category")

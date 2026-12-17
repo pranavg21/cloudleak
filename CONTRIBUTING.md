@@ -53,6 +53,9 @@ src/cloudleak/
    registry (`redact.py`) with a `test_registry` case.
 8. If you change `fixtures.py`, regenerate `samples/` (`python -c "from cloudleak.fixtures import generate;
    generate('samples')"`); CI checks they match.
+9. **Every renderer escapes untrusted values** with the function for its format in
+   `render/escape.py`; `tests/test_hostile_values.py` covers every command and format.
+10. **Releases** follow [RELEASING.md](RELEASING.md). `main` always carries a `.dev0` version between releases.
 
 ## Sign-off (DCO)
 

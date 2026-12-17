@@ -34,7 +34,9 @@
       "items": {
         "type": "object",
         "required": ["provider", "billing_period", "currency", "cost_basis", "finality", "days_covered", "total"],
-        "properties": {"finality": {"enum": ["finalized", "preliminary_estimate", "unknown"]}}
+        "properties": {"finality": {"enum": ["finalized", "preliminary_estimate", "unknown"]},
+          "completeness": {"enum": ["verified", "unverified", "incomplete"]},
+          "completeness_reason": {"type": "string"}}
       }
     },
     "totals": {"type": "array"},

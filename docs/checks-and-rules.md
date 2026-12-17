@@ -6,10 +6,10 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 | --- | --- | --- | --- |
 | `CL-ING-001` | ingestion | Billing format recognized | Each file is identified as AWS CUR (legacy or 2.0), Azure cost export, GCP billing export or FOCUS. |
 | `CL-ING-002` | ingestion | No file supplied twice | Byte-identical files (same SHA-256) would double count every row. |
-| `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. |
+| `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. Without a manifest, completeness is unverified (WARN), whatever the finality. |
 | `CL-ING-004` | ingestion | Manifest row counts | Row counts declared by an Azure export manifest match the rows read. |
 | `CL-ING-005` | ingestion | Cost values parse exactly | Every row has a cost that fits DECIMAL(38,12) exactly. Missing and invalid values are reported. |
-| `CL-ING-006` | ingestion | Dates and billing periods parse | Every row has a usage date and a billing period CloudLeak can place in UTC. |
+| `CL-ING-006` | ingestion | Dates and billing periods parse | Every row has a usage date and a billing period CloudLeak can place in UTC. A billing period start that is not 00:00 UTC is reported as INFO. |
 | `CL-ING-007` | ingestion | Decimal precision preserved | Nonzero fractional digits beyond the 12th decimal place cannot be represented and are rejected. |
 | `CL-ING-008` | ingestion | Unambiguous column names | No two columns normalize to the same name. |
 | `CL-ACC-001` | accounting | Single currency per total | Totals are never summed across currencies; rows without a currency are flagged. |

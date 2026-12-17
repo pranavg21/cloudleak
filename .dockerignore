@@ -3,7 +3,8 @@
 **/__pycache__
 .pytest_cache
 .ruff_cache
-dist
+dist/*
+!dist/*.whl
 build
 samples
 tests

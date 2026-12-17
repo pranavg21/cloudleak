@@ -11,6 +11,9 @@ inputs:
   fail-on:
     description: Fail the step when any check reaches this status (fail, warn or never).
     default: fail
+  require-complete:
+    description: Fail the step unless a provider manifest verifies that every file arrived (true or false).
+    default: "false"
   junit:
     description: Where to write JUnit XML.
     default: cloudleak-doctor.xml
@@ -38,6 +41,7 @@ runs:
       env:
         CL_PATH: ${{ inputs.path }}
         CL_FAIL_ON: ${{ inputs.fail-on }}
+        CL_REQUIRE_COMPLETE: ${{ inputs.require-complete }}
         CL_JUNIT: ${{ inputs.junit }}
         CL_SARIF: ${{ inputs.sarif }}
       run: |
@@ -52,4 +56,6 @@ runs:
           # Preserve the original space-separated format for existing workflows.
           read -r -a paths <<< "$CL_PATH"
         fi
-        cloudleak doctor --fail-on "$CL_FAIL_ON" -o "$CL_JUNIT" -o "$CL_SARIF" --no-color -- "${paths[@]}"
+        extra=()
+        if [[ "$CL_REQUIRE_COMPLETE" == "true" ]]; then extra+=(--require-complete); fi
+        cloudleak doctor --fail-on "$CL_FAIL_ON" "${extra[@]}" -o "$CL_JUNIT" -o "$CL_SARIF" --no-color -- "${paths[@]}"

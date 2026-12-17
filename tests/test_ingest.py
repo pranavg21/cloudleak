@@ -128,11 +128,18 @@ def test_sandbox_blocks_other_files(demo_ws):
         demo_ws.con.execute("SET enable_external_access = true")
 
 
-def test_timestamps_are_utc(tmp_path):
+def test_local_offsets_are_refused_not_converted_into_another_month(tmp_path):
     rows = [aws_row(line_item_usage_start_date="2026-07-31T23:30:00-05:00", lid="1")]
     p = write_csv(tmp_path / "x.csv", AWS_COLS, rows)
+    with pytest.raises(InputError, match=r"x\.csv: column line_item_usage_start_date .*non-UTC offset"):
+        Workspace([p])
+
+
+def test_utc_timestamps_keep_their_date(tmp_path):
+    rows = [aws_row(line_item_usage_start_date="2026-07-31T23:30:00+00:00", lid="1")]
+    p = write_csv(tmp_path / "x.csv", AWS_COLS, rows)
     with Workspace([p]) as ws:
-        assert str(ws.scalar("SELECT charge_date FROM items")) == "2026-08-01"
+        assert str(ws.scalar("SELECT charge_date FROM items")) == "2026-07-31"
 
 
 def test_negative_credits_reduce_total(tmp_path):

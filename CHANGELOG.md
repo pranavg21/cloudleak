@@ -3,8 +3,56 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
-## Unreleased
+## 0.2.0 (2026-12-17)
 
+### Upgrade notes
+
+These changes can alter an exit code or a parsed output for existing users:
+
+- A timestamp with a non-UTC offset or a named time zone now exits 2 instead of being converted.
+- A billing period start on the last day of a month at a time other than 00:00 UTC (a local midnight
+  converted to UTC, such as 2026-09-30T18:30:00Z) now exits 2 instead of assigning the previous month.
+- Without a provider manifest, `CL-ING-003` is now a WARN. `--fail-on warn` therefore exits 1 for
+  manifest-less deliveries; use `--fail-on fail` (the default) to keep exit 0, or supply the manifest.
+- Report periods gain `completeness` and `completeness_reason`; findings CSV gains a trailing
+  `period_completeness` column and variance CSV a trailing `completeness` column. Markdown no longer wraps
+  resource IDs in code spans.
+- `reconcile` exits 2 when a manifest partition is missing (0.1.0 could report a finalized match).
+- Building the container image locally needs a wheel in `dist/` first (`python -m build --wheel`).
+- The GitHub Action example pins a release tag. `@main` runs unreleased code.
+
+### Changes
+
+- Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
+  sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
+  billing month. Only these zones are accepted, matched exactly: `Z`, `UTC`, `Etc/UTC`, `GMT` and zero
+  offsets such as `+00:00` (a value ending in `NZ`, New Zealand time, is refused).
+- Billing period starts (AWS, Azure and FOCUS; CSV and Parquet, including TIMESTAMPTZ) must begin at 00:00 UTC
+  on the first day. A start on a month's last day at another time exits 2, naming the file, column and value.
+  Other non-midnight starts keep the month of their UTC date and are reported as `CL-ING-006` INFO: Google-style
+  FOCUS views use Los Angeles time, so 07:00 or 08:00 UTC on the 1st is the right month.
+- Finality and completeness are reported separately. Every period carries `completeness` (`verified`,
+  `unverified` or `incomplete`) next to `finality` in JSON, text, Markdown, HTML, CSV, SARIF and JUnit output.
+  Without a provider manifest, `CL-ING-003` is a WARN (it was INFO), and audit, variance and reconcile print
+  `WARN completeness unverified`, including next to a reconcile match. The exit code stays 0 by default;
+  `--require-complete` on doctor, audit and reconcile exits 1 instead. Reconciliation's `delivery_completeness`
+  value `partitions_checked` is now `verified`.
+- An input file that changes between hashing and the end of loading (a download or sync still writing, a
+  file replaced) stops the run with exit 2. Previously the report could record one file's SHA-256 next
+  to totals read from different bytes.
+- Export values can no longer inject terminal escape sequences or Markdown links. Each output format has
+  one escaping function. Terminal text, Markdown, HTML, CSV and JUnit show control characters and
+  bidirectional overrides visibly (`\x1b`), so a resource ID can no longer clear the screen or forge a
+  `MATCH` line. Markdown escapes `[`, `]`, backticks, `|` and `<`; JSON escapes DEL, C1 and bidi controls
+  losslessly. Error messages, `resolve` output and the redaction report use the same functions.
+- Release pipeline: the full CI matrix runs on the tagged commit before the build. The container job waits
+  for the approved PyPI release and builds the image from that attested wheel, after verifying its
+  attestation, instead of rebuilding from source. The base image is pinned by digest and Dependabot
+  updates it. Building the image locally now needs `python -m build --wheel` first.
+- Release process: [RELEASING.md](RELEASING.md) covers release, verification, rollback and yanking. After a
+  release, main moves to the next `.dev0` version, and CI refuses a released version number on any commit
+  other than its tag, so an install from main is distinguishable from a release. Each release starts as a
+  candidate (`X.Y.ZrcN`), published as a PyPI and GitHub pre-release; this one is 0.2.0rc1.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

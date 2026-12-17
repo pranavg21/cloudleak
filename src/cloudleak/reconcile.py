@@ -16,9 +16,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-from cloudleak.analysis import period_statuses
+from cloudleak.analysis import COMPLETENESS_RANK, period_statuses, source_completeness
 from cloudleak.doctor import (
-    manifest_membership,
     require_complete_delivery,
     require_nonoverlapping_delivery,
     require_unambiguous_invoice_columns,
@@ -79,7 +78,7 @@ class Result:
     tolerance: Decimal
     notes: list[str] = field(default_factory=list)
     invoices: list[dict] = field(default_factory=list)
-    delivery_completeness: str = "unverified"
+    delivery_completeness: str = "unverified"  # verified | unverified | incomplete | no_rows
 
     def to_dict(self) -> dict:
         e = self.expectation
@@ -203,7 +202,7 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
     require_complete_delivery(ws)
     require_unambiguous_invoice_columns(ws)
     statuses = period_statuses(ws)
-    manifest_sources = set(manifest_membership(ws))
+    by_source = source_completeness(ws)
     compared = set()
     requested = set()
     results = []
@@ -303,10 +302,8 @@ def reconcile(ws: Workspace, expectations: list[Expectation], tolerance: Decimal
                 f"{i['invoice_id']} {fmt(i['amount'])}" for i in real_invoices[:6]) + "); an invoice total covers "
                 "one of them. Reconcile each with --invoice-id.")
         res = Result(e, status, total, diff, n, components, other, amortized, finality, providers, tolerance, notes)
-        res.delivery_completeness = ("no_rows" if not n else "partitions_checked"
-                                     if source_ids <= manifest_sources else "unverified")
-        if res.delivery_completeness == "unverified":
-            res.notes.append("A provider manifest did not verify all sources in this comparison.")
+        res.delivery_completeness = ("no_rows" if not n else
+                                     min((by_source[i] for i in source_ids), key=COMPLETENESS_RANK.__getitem__))
         res.invoices = [{"invoice_id": i["invoice_id"], "amount": fmt(i["amount"]), "rows": i["rows"]}
                         for i in invoices]
         results.append(res)

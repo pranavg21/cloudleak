@@ -18,7 +18,7 @@ CloudLeak reach the network or write outside its output paths are treated as sec
 | No credentials | CloudLeak never asks for or uses cloud credentials. Verification commands are printed for a human to run; CloudLeak never runs them. |
 | Read-only guidance | Findings carry only read-only commands; a contract check rejects mutating verbs, and every value from an export is shell-quoted. |
 | Hostile input | Malformed, ragged, truncated or non-UTF files fail with exit 2 instead of being partially read. `.gz` inputs are stream-checked for truncation and for decompression ratios above 1000:1. Archives are not opened. |
-| Hostile content | HTML output is fully escaped, contains no JavaScript and carries a `default-src 'none'` Content Security Policy. CSV output neutralizes formula injection (`=`, `+`, `-`, `@`, tab, CR prefixes on non-numeric cells). |
+| Hostile content | Every output format has one escaping function (`cloudleak/render/escape.py`). Terminal text, Markdown, HTML, CSV and JUnit show control characters and bidirectional overrides visibly (`\x1b`, `\u202e`) instead of passing them through or deleting them, so an export value cannot clear the screen, retitle the terminal or forge an output line. JSON keeps exact values, with DEL, C1 and bidi controls as `\uXXXX`. Markdown escapes link, image, code and table syntax and `<`. HTML output is fully escaped, contains no JavaScript and carries a `default-src 'none'` Content Security Policy. CSV output neutralizes formula injection (`=`, `+`, `-`, `@`, tab, CR prefixes on non-numeric cells). |
 | Output files | Redaction stages the complete bundle in a private directory. POSIX bundle directories use mode 0700, files and keys use 0600. Publication checks for overlap with the inputs and key. |
 | Redaction | An explicit registry limits which structured values can pass through. Other recognized text and tags receive keyed aliases. The tool reopens the final directory or ZIP to check names, headers, CSV values and report metadata before publication. |
 
@@ -53,7 +53,10 @@ the host platform when POSIX permission bits do not apply.
 - One runtime dependency (`duckdb`).
 - Releases are built in GitHub Actions and published to PyPI with trusted publishing (OIDC, no stored
   tokens), with build-provenance attestations and a CycloneDX SBOM attached to each GitHub release.
-- The container image is built from the same source and attested.
+- Before anything is built, the release runs the full CI matrix (every OS and Python, the oldest DuckDB) on
+  the tagged commit. The container image is published only after the PyPI release is approved and uploaded,
+  and it installs that exact wheel after verifying its provenance attestation. Its base image is pinned by
+  digest, and the image carries its own attestation.
 - CI audits runtime dependencies with `pip-audit` and Dependabot watches dependencies and actions.
 
 Verify a downloaded wheel's provenance with the GitHub CLI:
