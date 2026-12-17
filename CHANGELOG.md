@@ -25,7 +25,8 @@ These changes can alter an exit code or a parsed output for existing users:
 
 - Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
   sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
-  billing month. `Z`, `UTC` and zero offsets such as `+00:00` are accepted.
+  billing month. Only these zones are accepted, matched exactly: `Z`, `UTC`, `Etc/UTC`, `GMT` and zero
+  offsets such as `+00:00` (a value ending in `NZ`, New Zealand time, is refused).
 - Billing period starts (AWS, Azure and FOCUS; CSV and Parquet, including TIMESTAMPTZ) must begin at 00:00 UTC
   on the first day. A start on a month's last day at another time exits 2, naming the file, column and value.
   Other non-midnight starts keep the month of their UTC date and are reported as `CL-ING-006` INFO: Google-style

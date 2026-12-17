@@ -157,7 +157,7 @@ with a synthetic example. Replace private header names and values before sharing
   excluded currencies and cost bases. Identical charge rows remain separate.
 - **Periods are invoice periods, in UTC.** GCP late usage lands in the invoice month it was billed in. A
   month-over-month percentage across periods of unequal coverage is reported per day, never as a raw spike.
-  A timestamp with any offset other than UTC (`Z`, `+00:00`) stops the run with exit 2, naming the file,
+  A timestamp with any zone other than UTC (`Z`, `UTC`, `Etc/UTC`, `GMT`, `+00:00`) stops the run with exit 2, naming the file,
   column and value; CloudLeak never shifts it into another day or month.
 - **The bridge closes.** Base total plus every driver equals the current total, exactly; the code
   refuses to emit a bridge that does not.

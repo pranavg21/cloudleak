@@ -92,10 +92,13 @@ MACROS = [
     # The zone designator that follows an ISO 8601 date and time ('' when there is none).
     """CREATE MACRO cl_ts_zone(x) AS regexp_extract(x,
         '^[0-9]{4}-?[0-9]{2}-?[0-9]{2}(?:[T ][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2}(?:[.,][0-9]+)?)?)?)?\\s*(.*)$', 1)""",
-    # Billing timestamps are UTC. Z, UTC and zero offsets are accepted; any other
-    # offset is refused at load time instead of being shifted into another day or month.
-    """CREATE MACRO cl_non_utc_ts(x) AS NOT (suffix(x, 'Z') OR suffix(x, 'UTC')) AND cl_ts_zone(x) <> ''
-        AND NOT regexp_full_match(cl_ts_zone(x), '[Zz]|UTC|[+-]00(?::?00)?')
+    # Billing timestamps are UTC. Only these exact zones are accepted; any other zone is refused at load time
+    # instead of being shifted into another day or month ("NZ" is New Zealand time, not "Z").
+    """CREATE MACRO cl_utc_zone(z) AS z IN ('Z', 'z', 'UTC', 'Etc/UTC', 'GMT',
+                                            '+00', '+0000', '+00:00', '-00', '-0000', '-00:00')""",
+    # The common ISO form (a digit, then Z) skips the regular expression.
+    """CREATE MACRO cl_non_utc_ts(x) AS NOT (right(x, 1) IN ('Z', 'z') AND ascii(right(x, 2)) BETWEEN 48 AND 57)
+        AND cl_ts_zone(x) <> '' AND NOT cl_utc_zone(cl_ts_zone(x))
         AND cl_parse_ts(x) IS NOT NULL""",
 ]
 

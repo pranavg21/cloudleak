@@ -60,3 +60,23 @@ def test_utc_designators_are_accepted_and_keep_the_month(tmp_path, zone):
     periods = json.loads(out.read_text())["periods"]
     assert {p["billing_period"] for p in periods} == {"2026-10"}
     assert all(p["days_covered"] == 31 for p in periods)
+
+
+@pytest.mark.parametrize("column", ["period", "charge"])
+def test_zone_names_ending_in_z_are_matched_exactly(tmp_path, capsys, column):
+    """'NZ' is New Zealand time, not 'Z'. 2026-09-01 00:00 NZ is 2026-08-31 12:00 UTC: August."""
+    zones = {"charge_zone": " NZ", "period_zone": "Z"} if column == "charge" else {"charge_zone": "Z",
+                                                                                  "period_zone": " NZ"}
+    path = focus_month(tmp_path, **zones)
+    assert main(["doctor", str(path)]) == 2
+    err = capsys.readouterr().err
+    assert "non-UTC offset" in err and " NZ'" in err
+
+
+@pytest.mark.parametrize("zone", ["Z", " UTC", " Etc/UTC", " GMT", "+00:00"])
+def test_exact_utc_zones_are_accepted(tmp_path, zone):
+    path = focus_month(tmp_path, charge_zone=zone, period_zone=zone)
+    out = tmp_path / "report.json"
+    assert main(["doctor", "-q", "-o", str(out), str(path)]) in (0, 1)
+    periods = json.loads(out.read_text())["periods"]
+    assert {p["billing_period"] for p in periods} == {"2026-10"}
