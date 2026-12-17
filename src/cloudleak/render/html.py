@@ -10,9 +10,9 @@ from __future__ import annotations
 from decimal import Decimal
 from html import escape
 
-from cloudleak.analysis import totals_finality
+from cloudleak.analysis import totals_completeness, totals_finality
 from cloudleak.money import display, display_exact, money_context
-from cloudleak.render.formats import invoice_rows, owner_label
+from cloudleak.render.formats import completeness_lines, invoice_rows, owner_label
 from cloudleak.report import CAN_CANNOT, ISSUES_URL
 
 CSS = """
@@ -199,6 +199,10 @@ def render(report: dict) -> str:
         names = ", ".join(sorted({f"{p['provider']} {p['billing_period']}" for p in prelim}))
         head.append(f'<div class="banner warn">PRELIMINARY ESTIMATE: {e(names)} not finalized. Amounts can '
                     "still change as late charges, credits and refunds post.</div>")
+    for line in completeness_lines(periods):
+        level, text = line.split(" ", 1)
+        head.append(f'<div class="banner {"bad" if level == "FAIL" else "warn"}">{e(text[0].upper() + text[1:])}'
+                    "</div>")
     if doctor and doctor["counts"]["FAIL"]:
         fails = [c for c in doctor["results"] if c["status"] == "FAIL"]
         items = "".join(f"<li>{e(c['check_id'])} {e(c['title'])}: {e(c['message'])}</li>" for c in fails[:6])
@@ -272,6 +276,7 @@ def render(report: dict) -> str:
     spend = ['<h2 id="spend">Spend</h2>']
     trows = []
     finality = totals_finality(periods)
+    complete = totals_completeness(periods)
     for t in totals:
         cur = t["currency"]
         comp = []
@@ -279,11 +284,12 @@ def render(report: dict) -> str:
             if t.get(k) not in (None, "0.00") and D(t.get(k)) != 0:
                 comp.append(f"{k.replace('_', ' ')} {display(D(t[k]))}")
         fin = finality.get((t["provider"], t["billing_period"], cur, t["cost_basis"]), "unknown")
+        done = complete.get((t["provider"], t["billing_period"], cur, t["cost_basis"]), "unverified")
         trows.append([e(t["provider"]), e(t["billing_period"]), e(t["cost_basis"]),
-                      f'<span class="fin-{e(fin)}">{e(fin.replace("_", " "))}</span>', money(t["total"], cur),
-                      money(t.get("usage"), cur), e("; ".join(comp))])
-    spend.append(table(["Provider", "Period", "Basis", "Finality", "Total", "Usage", "Other components"],
-                       trows, {4, 5}))
+                      f'<span class="fin-{e(fin)}">{e(fin.replace("_", " "))}</span>', e(done),
+                      money(t["total"], cur), money(t.get("usage"), cur), e("; ".join(comp))])
+    spend.append(table(["Provider", "Period", "Basis", "Finality", "Completeness", "Total", "Usage",
+                        "Other components"], trows, {5, 6}))
     bd = r.get("breakdowns") or {}
     charts = []
     for dim, label in (("service_category", "By service category"), ("service", "Top services"),

@@ -8,6 +8,12 @@ All notable changes are documented here. This project uses semantic versioning; 
 - Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
   sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
   billing month. `Z`, `UTC` and zero offsets such as `+00:00` are accepted.
+- Finality and completeness are reported separately. Every period carries `completeness` (`verified`,
+  `unverified` or `incomplete`) next to `finality` in JSON, text, Markdown, HTML, CSV, SARIF and JUnit output.
+  Without a provider manifest, `CL-ING-003` is a WARN (it was INFO), and audit, variance and reconcile print
+  `WARN completeness unverified`, including next to a reconcile match. The exit code stays 0 by default;
+  `--require-complete` on doctor, audit and reconcile exits 1 instead. Reconciliation's `delivery_completeness`
+  value `partitions_checked` is now `verified`.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

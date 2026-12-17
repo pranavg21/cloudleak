@@ -8,11 +8,36 @@ import re
 from decimal import Decimal
 from xml.sax.saxutils import escape as xml_escape
 
-from cloudleak.analysis import totals_finality
+from cloudleak.analysis import (
+    overall_completeness,
+    periods_by_completeness,
+    scope_completeness,
+    totals_completeness,
+    totals_finality,
+)
 from cloudleak.money import display, display_exact
 
 NUMERIC = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "INFO": 2, "PASS": 3, "SKIP": 4}
+
+
+COMPLETENESS_TEXT = {
+    "unverified": "no provider manifest accounts for every file, so a missing file or partition would not be "
+                  "detected. Finality describes the invoice, not whether the delivery is complete.",
+    "incomplete": "a provider manifest lists files or rows that are missing from this delivery.",
+}
+
+
+def completeness_lines(periods: list[dict]) -> list[str]:
+    """One line per non-verified completeness state, for every human-readable output."""
+    by_state = periods_by_completeness(periods)
+    lines = []
+    for state, level in (("incomplete", "FAIL"), ("unverified", "WARN")):
+        labels = by_state.get(state)
+        if labels:
+            more = f" and {len(labels) - 6} more" if len(labels) > 6 else ""
+            lines.append(f"{level} completeness {state}: {', '.join(labels[:6])}{more}: {COMPLETENESS_TEXT[state]}")
+    return lines
 
 
 def D(v) -> Decimal:
@@ -72,6 +97,7 @@ def audit_text(report: dict) -> str:
     for p in report["periods"]:
         if p["finality"] == "preliminary_estimate":
             lines.append(f"PRELIMINARY: {p['provider']} {p['billing_period']}: {p['reason']}")
+    lines.extend(completeness_lines(report["periods"]))
     lines.append("")
     lines.append(f"{'provider':<16} {'period':<8} {'basis':<10} {'total':>18}")
     for t in report["totals"]:
@@ -117,11 +143,14 @@ def variance_csv(report: dict) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     fields = ["currency", "cost_basis", "base_period", "current_period", "base_total", "current_total", "delta"]
-    writer.writerow([*fields, "driver", "amount", "coverage_gaps"])
+    writer.writerow([*fields, "driver", "amount", "coverage_gaps", "completeness"])
     for bridge in report.get("variance") or []:
+        compared = [p for p in report["periods"] if p["currency"] == bridge["currency"]
+                    and p["cost_basis"] == bridge["cost_basis"]
+                    and p["billing_period"] in (bridge["base_period"], bridge["current_period"])]
         for part in bridge["bridge"]:
             row = [*(bridge[key] for key in fields), part["driver"], part["amount"],
-                   " | ".join(bridge["coverage_gaps"])]
+                   " | ".join(bridge["coverage_gaps"]), overall_completeness(compared)]
             writer.writerow([safe_cell(value) for value in row])
     return buf.getvalue()
 
@@ -135,6 +164,8 @@ def markdown(report: dict) -> str:
     if pre:
         out += ["> **Preliminary estimate:** " + ", ".join(f"{p['provider']} {p['billing_period']}" for p in pre)
                 + " not finalized.", ""]
+    for line in completeness_lines(report["periods"]):
+        out += [f"> **{md(line)}**", ""]
     doctor = report.get("doctor")
     if doctor and doctor["counts"]["FAIL"]:
         out += ["> **Totals may be wrong.** Resolve the failed data-quality checks before using these numbers.", ""]
@@ -142,12 +173,14 @@ def markdown(report: dict) -> str:
         out.extend(["## Invoice comparison", "", "| Field | Value |", "|---|---|"])
         out.extend(f"| {key} | {md(value)} |" for key, value in row.items() if value is not None)
         out.append("")
-    out += ["## Totals", "", "| Provider | Period | Basis | Finality | Total |", "|---|---|---|---|---:|"]
+    out += ["## Totals", "", "| Provider | Period | Basis | Finality | Completeness | Total |",
+            "|---|---|---|---|---|---:|"]
     fin = totals_finality(report["periods"])
+    complete = totals_completeness(report["periods"])
     for t in report["totals"]:
-        f = fin.get((t["provider"], t["billing_period"], t["currency"], t["cost_basis"]), "unknown")
-        out.append(f"| {md(t['provider'])} | {t['billing_period']} | {t['cost_basis']} | {f} | "
-                   f"{display(D(t['total']), t['currency'])} |")
+        key = (t["provider"], t["billing_period"], t["currency"], t["cost_basis"])
+        out.append(f"| {md(t['provider'])} | {t['billing_period']} | {t['cost_basis']} | {fin.get(key, 'unknown')} | "
+                   f"{complete.get(key, 'unverified')} | {display(D(t['total']), t['currency'])} |")
     for br in report.get("variance") or []:
         out += ["", f"## {br['base_period']} → {br['current_period']} ({br['currency']}, {br['cost_basis']})", "",
                 md(br["narrative"]), "", "| Driver | Amount |", "|---|---:|"]
@@ -182,13 +215,15 @@ def md(text: object) -> str:
 FINDING_COLUMNS = ["finding_id", "rule_id", "title", "evidence_level", "classification", "severity", "provider",
                    "billing_account_id", "sub_account_id", "resource_id", "region", "service", "billing_period",
                    "period_finality", "currency", "cost_basis", "observed_cost", "verified_savings", "owner",
-                   "summary", "verification_commands", "observed_billed_cost", "observed_effective_cost"]
+                   "summary", "verification_commands", "observed_billed_cost", "observed_effective_cost",
+                   "period_completeness"]
 
 
 def findings_csv(report: dict) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(FINDING_COLUMNS)
+    completeness = finding_completeness(report)
     for f in report["findings"]:
         owner = f.get("owner_routing") or {}
         cmds = " && ".join(s["command"] for s in f.get("required_verification_steps", []) if s.get("command"))
@@ -197,9 +232,21 @@ def findings_csv(report: dict) -> str:
                f["service"], f["billing_period"], f["period_finality"], f["currency"],
                f["financials"]["cost_basis"], f["financials"]["observed_cost"], "", owner.get("value") or "",
                f["summary"], cmds, f["financials"].get("observed_billed_cost"),
-               f["financials"].get("observed_effective_cost")]
+               f["financials"].get("observed_effective_cost"), completeness(f)]
         w.writerow([safe_cell(c) for c in row])
     return buf.getvalue()
+
+
+def finding_completeness(report: dict):
+    """Completeness of the period a finding belongs to; blank when the finding has no single period."""
+    periods = report.get("periods") or []
+    by_account = scope_completeness(periods, ("provider", "billing_account_id", "billing_period"))
+    by_period = scope_completeness(periods, ("provider", "billing_period"))
+
+    def lookup(f: dict) -> str:
+        return (by_account.get((f["provider"], f["billing_account_id"], f["billing_period"]))
+                or by_period.get((f["provider"], f["billing_period"])) or "")
+    return lookup
 
 
 # ----------------------------------------------------------------- sarif
@@ -208,6 +255,7 @@ def sarif(report: dict) -> dict:
     rules: dict[str, dict] = {}
     results = []
     names = {i["source_id"]: i["name"] for i in report["inputs"]}
+    completeness = finding_completeness(report)
     for f in report["findings"]:
         rules.setdefault(f["rule_id"], {"id": f["rule_id"], "name": f["title"],
                                         "shortDescription": {"text": f["title"]},
@@ -221,7 +269,8 @@ def sarif(report: dict) -> dict:
             "partialFingerprints": {"cloudleakFindingId": f["finding_id"]},
             "locations": locs or [{"physicalLocation": {"artifactLocation": {"uri": "billing-export"}}}],
             "properties": {**f["financials"], "currency": f["currency"],
-                           "period_finality": f["period_finality"], "evidence_level": f["evidence_level"]},
+                           "period_finality": f["period_finality"], "period_completeness": completeness(f),
+                           "evidence_level": f["evidence_level"]},
         })
     for c in (report.get("doctor") or {}).get("results", []):
         if c["status"] not in ("WARN", "FAIL"):
@@ -237,6 +286,7 @@ def sarif(report: dict) -> dict:
         "runs": [{"tool": {"driver": {"name": "CloudLeak", "version": report["tool"]["version"],
                                       "informationUri": "https://github.com/pranavg21/cloudleak",
                                       "rules": sorted(rules.values(), key=lambda r: r["id"])}},
+                  "properties": {"completeness": overall_completeness(report.get("periods") or [])},
                   "results": results}],
     }
 
@@ -253,7 +303,9 @@ def junit(report: dict) -> str:
            f'<testsuite name="cloudleak.doctor" tests="{len(results)}" failures="{fails}" errors="0" '
            f'skipped="{skips}">',
            f'<properties><property name="warnings" value="{warns}"/>'
-           f'<property name="run_id" value="{xml_escape(report["run"]["report_run_id"])}"/></properties>']
+           f'<property name="run_id" value="{xml_escape(report["run"]["report_run_id"])}"/>'
+           f'<property name="completeness" value="{overall_completeness(report.get("periods") or [])}"/>'
+           "</properties>"]
     for i, r in enumerate(results):
         name = xml_escape(f"{r['check_id']} {r['title']} [{r['scope']}]", {'"': "&quot;"})
         out.append(f'<testcase classname="cloudleak.{r["category"]}" name="{name}" time="0">')

@@ -143,8 +143,8 @@ def test_reconcile_exposes_manifest_coverage_in_saved_formats(tmp_path, capsys):
     output = tmp_path / "result.csv"
     arguments = ["reconcile", str(delivery), "--invoice-id", "I", "--currency", "USD", "--total", "10",
                  "--format", "json", "-o", str(output)]
-    for expected in ("unverified", "partitions_checked"):
-        if expected == "partitions_checked":
+    for expected in ("unverified", "verified"):
+        if expected == "verified":
             (delivery / "manifest.json").write_text(json.dumps({"reportKeys": ["part.csv"]}))
         assert main(arguments) == 0
         result, = json.loads(capsys.readouterr().out)["reconciliation"]

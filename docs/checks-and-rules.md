@@ -6,7 +6,7 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 | --- | --- | --- | --- |
 | `CL-ING-001` | ingestion | Billing format recognized | Each file is identified as AWS CUR (legacy or 2.0), Azure cost export, GCP billing export or FOCUS. |
 | `CL-ING-002` | ingestion | No file supplied twice | Byte-identical files (same SHA-256) would double count every row. |
-| `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. |
+| `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. Without a manifest, completeness is unverified (WARN), whatever the finality. |
 | `CL-ING-004` | ingestion | Manifest row counts | Row counts declared by an Azure export manifest match the rows read. |
 | `CL-ING-005` | ingestion | Cost values parse exactly | Every row has a cost that fits DECIMAL(38,12) exactly. Missing and invalid values are reported. |
 | `CL-ING-006` | ingestion | Dates and billing periods parse | Every row has a usage date and a billing period CloudLeak can place in UTC. |

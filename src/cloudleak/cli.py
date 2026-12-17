@@ -115,10 +115,17 @@ def cmd_doctor(args) -> int:
     from cloudleak.render.formats import doctor_text
     with _workspace(args, args.paths, allow_unknown=True) as ws:
         doc = run_doctor(ws)
-        report = rpt.build(ws, command="doctor", args={"fail_on": args.fail_on}, doctor=doc)
+        report = rpt.build(ws, command="doctor", args={"fail_on": args.fail_on,
+                           "require_complete": args.require_complete}, doctor=doc)
         _emit_outputs(args, report, ws)
         _stdout(args, report, lambda r: doctor_text(r, verbose=args.verbose, color=_color(args)))
-    return _policy(args.fail_on, doc.worst)
+    return max(_policy(args.fail_on, doc.worst), _completeness_policy(args, report["periods"]))
+
+
+def _completeness_policy(args, periods: list[dict]) -> int:
+    """--require-complete: exit 1 unless a provider manifest verified every period in the report."""
+    from cloudleak.analysis import overall_completeness
+    return EXIT_FINDINGS if args.require_complete and overall_completeness(periods) != "verified" else EXIT_OK
 
 
 def _policy(fail_on: str, worst: str, findings: int = 0) -> int:
@@ -152,18 +159,20 @@ def cmd_audit(args) -> int:
             bridges = var.compute(ws, base, cur)
             findings += var.variance_findings(bridges)
         report = rpt.build(ws, command="audit", args={"min_cost": min_cost,
-                           "no_variance": args.no_variance, "fail_on": args.fail_on}, doctor=doc,
+                           "no_variance": args.no_variance, "fail_on": args.fail_on,
+                           "require_complete": args.require_complete}, doctor=doc,
                            findings=findings, bridges=bridges)
         _emit_outputs(args, report, ws)
         _stdout(args, report, audit_text)
     sig = sum(1 for f in findings if f.evidence_level == "L2")
-    return _policy(args.fail_on, doc.worst, sig)
+    return max(_policy(args.fail_on, doc.worst, sig), _completeness_policy(args, report["periods"]))
 
 
 def cmd_variance(args) -> int:
     from cloudleak import report as rpt
     from cloudleak import variance as var
     from cloudleak.doctor import require_comparable_costs, require_complete_delivery
+    from cloudleak.render.formats import completeness_lines
 
     paths = [args.base_path] + ([args.current_path] if args.current_path else [])
     if args.top < 1:
@@ -191,7 +200,8 @@ def cmd_variance(args) -> int:
                      "top": args.top}
         report = rpt.build(ws, command="variance", args=arguments, findings=findings, bridges=bridges, where=where)
         _emit_outputs(args, report, ws)
-        _stdout(args, report, lambda r: "\n\n".join(b["narrative"] for b in r["variance"]) + "\n")
+        _stdout(args, report, lambda r: "".join(f"{line}\n\n" for line in completeness_lines(r["periods"]))
+                + "\n\n".join(b["narrative"] for b in r["variance"]) + "\n")
     return EXIT_OK
 
 
@@ -206,6 +216,7 @@ def cmd_reconcile(args) -> int:
         reconcile,
         reconciliation_findings,
     )
+    from cloudleak.render.formats import COMPLETENESS_TEXT
 
     provider = args.provider.strip().lower() if args.provider is not None else None
     if provider == "":
@@ -226,7 +237,7 @@ def cmd_reconcile(args) -> int:
     with _workspace(args, args.paths) as ws:
         results = reconcile(ws, exps, tol)
         report = rpt.build(ws, command="reconcile", args={"tolerance": tol, "cost_basis": "billed",
-                           "expectations": [asdict(e) for e in exps]},
+                           "expectations": [asdict(e) for e in exps], "require_complete": args.require_complete},
                            findings=reconciliation_findings(results),
                            extra={"reconciliation": [r.to_dict() for r in results]})
         _emit_outputs(args, report, ws)
@@ -236,16 +247,25 @@ def cmd_reconcile(args) -> int:
             for r in rep["reconciliation"]:
                 inv = r["invoice"]
                 name = inv["invoice_id"] or f"{inv['provider'] or ''} {inv['period']}".strip()
+                completeness = r["delivery_completeness"]
                 lines.append(f"{r['status'].upper():<14} {name}: export {r['export_total']} vs invoice "
                              f"{inv['total']} {inv['currency']} -> difference {r['difference']} "
-                             f"(export minus invoice; {r['rows']:,} rows; period {r['period_finality']})")
+                             f"(export minus invoice; {r['rows']:,} rows; period {r['period_finality']}; "
+                             f"completeness {completeness})")
+                if completeness in COMPLETENESS_TEXT:
+                    level = "FAIL" if completeness == "incomplete" else "WARN"
+                    lines.append(f"    {level} completeness {completeness}: {COMPLETENESS_TEXT[completeness]}")
                 for k, v in r["components"].items():
                     lines.append(f"    {k:<28} {v:>20}")
                 for n in r["notes"]:
                     lines.append(f"    note: {n}")
             return "\n".join(lines) + "\n"
         _stdout(args, report, text)
-    return EXIT_FINDINGS if any(r.status in ("difference", "no_rows") for r in results) else EXIT_OK
+    if any(r.status in ("difference", "no_rows") for r in results):
+        return EXIT_FINDINGS
+    if args.require_complete and any(r.delivery_completeness != "verified" for r in results):
+        return EXIT_FINDINGS
+    return EXIT_OK
 
 
 def cmd_diff(args) -> int:
@@ -273,7 +293,8 @@ def cmd_diff(args) -> int:
                 print(f"{s['status'].upper():<9} {s['provider']} {s['billing_period']} {s['currency']} "
                       f"({s['cost_basis']}): {s['before_total']} -> {s['after_total']} (delta {s['delta']}; rows "
                       f"{s['before_rows']:,} -> {s['after_rows']:,}; finality {s['before_finality']} -> "
-                      f"{s['after_finality']})")
+                      f"{s['after_finality']}; completeness {s['before_completeness']} -> "
+                      f"{s['after_completeness']})")
                 for dim in ("by_charge_category", "by_service", "by_account"):
                     for change in s[dim][:6]:
                         print(f"    {dim[3:]} {change['item']}: {change['before']} -> {change['after']} "
@@ -324,7 +345,7 @@ def cmd_demo(args) -> int:
         audit = argparse.Namespace(**vars(args))
         audit.paths = [str(stage / "m1"), str(stage / "m2")]
         audit.output = [str(stage / "report.html"), str(stage / "report.json")]
-        audit.min_cost, audit.no_variance, audit.fail_on = "1", False, "never"
+        audit.min_cost, audit.no_variance, audit.fail_on, audit.require_complete = "1", False, "never", False
         audit.quiet, audit.format = True, "text"
         cmd_audit(audit)
         if not args.quiet or args.format != "text":
@@ -391,6 +412,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--format", choices=["text", "json", "junit", "sarif", "md"], default="text")
     sp.add_argument("--fail-on", choices=["fail", "warn", "never"], default="fail",
                     help="exit 1 when any check reaches this status (default: fail)")
+    sp.add_argument("--require-complete", action="store_true",
+                    help="exit 1 unless a provider manifest verifies that every file arrived")
     sp.add_argument("-v", "--verbose", action="store_true", help="also list passing checks")
     out_opt(sp, ".json .xml .sarif .md .html")
     sp.set_defaults(func=cmd_doctor)
@@ -404,6 +427,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-variance", action="store_true", help="skip the month-over-month bridge")
     sp.add_argument("--fail-on", choices=["fail", "warn", "findings", "never"], default="fail",
                     help="exit 1 on doctor failures (default), warnings, or any Level-2 finding")
+    sp.add_argument("--require-complete", action="store_true",
+                    help="exit 1 unless a provider manifest verifies that every file arrived")
     out_opt(sp, ".html .json .md .csv .sarif")
     sp.set_defaults(func=cmd_audit)
 
@@ -421,8 +446,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("reconcile", parents=[common], help="compare an export with an invoice total",
                         description="Compare billed cost against invoice totals. Exit 0 when the arithmetic "
-                                    "agrees within tolerance (check status and finality), 1 for a difference "
-                                    "or no matching rows, and 2 for invalid or ambiguous input.")
+                                    "agrees within tolerance (check status, finality and completeness), 1 for a "
+                                    "difference or no matching rows, and 2 for invalid or ambiguous input.")
     sp.add_argument("paths", nargs="+")
     sp.add_argument("--total", help="invoice total as a plain decimal")
     sp.add_argument("--currency", help="ISO 4217 currency of the invoice")
@@ -434,6 +459,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--invoices", help="CSV of invoices: total,currency,invoice_id|period"
                                       "[,provider,issuer,billing_account,label]")
     sp.add_argument("--tolerance", default="0", help="accepted absolute difference (default 0)")
+    sp.add_argument("--require-complete", action="store_true",
+                    help="exit 1 unless a provider manifest verifies that every file arrived")
     sp.add_argument("--format", choices=["text", "json"], default="text")
     out_opt(sp, ".json .html .md .csv")
     sp.set_defaults(func=cmd_reconcile)

@@ -11,6 +11,9 @@ from decimal import Decimal
 from cloudleak.engine import Workspace
 
 FINALITY_RANK = {"preliminary_estimate": 0, "unknown": 1, "finalized": 2}
+# Finality is the provider's invoice state. Completeness is whether every file of the delivery arrived,
+# which only a provider manifest can show. They are independent: a finalized period can be incomplete.
+COMPLETENESS_RANK = {"incomplete": 0, "unverified": 1, "verified": 2}
 OWNER_KEYS = ("owner", "team", "cost_center", "costcenter", "cost-center", "application", "app", "service",
               "project", "squad", "department")
 
@@ -30,6 +33,8 @@ class PeriodStatus:
     last_day: str | None
     rows: int
     total: Decimal
+    completeness: str = "unverified"  # verified | unverified | incomplete
+    completeness_reason: str = ""
 
     @property
     def partial(self) -> bool:
@@ -43,6 +48,7 @@ class PeriodStatus:
             "finality": self.finality, "reason": self.reason, "days_covered": self.days_covered,
             "days_in_period": self.days_in_period, "first_day": self.first_day, "last_day": self.last_day,
             "rows": self.rows, "total": fmt(self.total),
+            "completeness": self.completeness, "completeness_reason": self.completeness_reason,
         }
 
 
@@ -50,7 +56,41 @@ def days_in(period: str) -> int:
     return calendar.monthrange(int(period[:4]), int(period[5:7]))[1]
 
 
+def source_completeness(ws: Workspace) -> dict[int, str]:
+    """Per data file: ``verified`` when a provider manifest lists it and everything that manifest lists
+    (files and declared row counts) arrived, ``incomplete`` when its manifest lists files or rows that did
+    not, and ``unverified`` when no manifest lists it."""
+    rows = {s.file.source_id: s.rows for s in ws.sources}
+    out = dict.fromkeys(rows, "unverified")
+    for manifest in ws.discovery.manifests:
+        partitions, missing = manifest.match_partitions(ws.discovery.files)
+        listed = {f.source_id for f in partitions.values()}
+        counts_match = all(manifest.row_counts[key] == rows[f.source_id]
+                           for key, f in partitions.items() if key in manifest.row_counts)
+        declared_match = manifest.declared_rows is None or manifest.declared_rows == sum(rows[i] for i in listed)
+        state = "verified" if not missing and counts_match and declared_match else "incomplete"
+        for source_id in listed:
+            if out[source_id] == "unverified" or state == "incomplete":
+                out[source_id] = state
+    return out
+
+
+def _completeness(states: list[str], any_manifest: bool) -> tuple[str, str]:
+    worst = min(states, key=COMPLETENESS_RANK.__getitem__)
+    if worst == "verified":
+        return worst, "a provider manifest lists every contributing file, and all listed files and rows arrived"
+    if worst == "incomplete":
+        return worst, "a provider manifest lists files or rows that are missing from this delivery"
+    unlisted = sum(1 for state in states if state == "unverified")
+    if not any_manifest:
+        return worst, "no provider manifest was supplied, so a missing file or partition would not be detected"
+    return worst, (f"no provider manifest lists {unlisted} of {len(states)} contributing file(s), "
+                   "so a missing file or partition would not be detected")
+
+
 def period_statuses(ws: Workspace, *, where: str = "TRUE") -> list[PeriodStatus]:
+    by_source = source_completeness(ws)
+    any_manifest = bool(ws.discovery.manifests)
     rows = ws.rows(f"""
         SELECT provider, billing_account_id, billing_period, currency, cost_basis,
                bool_and(starts_with(dataset, 'aws_cur')) AS aws_cur,
@@ -61,7 +101,8 @@ def period_statuses(ws: Workspace, *, where: str = "TRUE") -> list[PeriodStatus]
                count(DISTINCT charge_date) FILTER (
                    WHERE strftime(charge_date, '%Y-%m') = billing_period) AS days,
                min(charge_date) AS first_day, max(charge_date) AS last_day,
-               sum(cost) AS total
+               sum(cost) AS total,
+               list(DISTINCT source_id ORDER BY source_id) AS sources
         FROM valid WHERE billing_period IS NOT NULL AND ({where})
         GROUP BY ALL ORDER BY provider, billing_period, billing_account_id, currency, cost_basis
     """)
@@ -94,10 +135,11 @@ def period_statuses(ws: Workspace, *, where: str = "TRUE") -> list[PeriodStatus]
         elif days < dip and fin != "finalized" and not r["focus"]:
             fin = "preliminary_estimate"
             why = f"covers {days} of {dip} days" + (f"; {why}" if why else "")
+        completeness, completeness_why = _completeness([by_source[i] for i in r["sources"]], any_manifest)
         out.append(PeriodStatus(
             r["provider"], r["billing_account_id"], period, r["currency"], r["cost_basis"], fin, why, days, dip,
             str(r["first_day"]) if r["first_day"] else None, str(r["last_day"]) if r["last_day"] else None,
-            n, r["total"] or Decimal(0),
+            n, r["total"] or Decimal(0), completeness, completeness_why,
         ))
     return out
 
@@ -112,14 +154,49 @@ def finality_lookup(statuses: list[PeriodStatus]) -> dict[tuple, str]:
     return out
 
 
-def totals_finality(periods: list[dict]) -> dict[tuple, str]:
-    """A provider total is finalized only when all contributing account scopes are finalized."""
+def _worst_by(periods: list[dict], keys: tuple[str, ...], field: str, rank: dict[str, int]) -> dict[tuple, str]:
     out: dict[tuple, str] = {}
     for period in periods:
-        key = tuple(period[k] for k in ("provider", "billing_period", "currency", "cost_basis"))
-        value = period["finality"]
-        if key not in out or FINALITY_RANK[value] < FINALITY_RANK[out[key]]:
+        key = tuple(period[k] for k in keys)
+        value = period[field]
+        if key not in out or rank[value] < rank[out[key]]:
             out[key] = value
+    return out
+
+
+TOTAL_KEYS = ("provider", "billing_period", "currency", "cost_basis")
+
+
+def totals_finality(periods: list[dict]) -> dict[tuple, str]:
+    """A provider total is finalized only when all contributing account scopes are finalized."""
+    return _worst_by(periods, TOTAL_KEYS, "finality", FINALITY_RANK)
+
+
+def totals_completeness(periods: list[dict]) -> dict[tuple, str]:
+    """A provider total is verified complete only when every contributing account scope is."""
+    return _worst_by(periods, TOTAL_KEYS, "completeness", COMPLETENESS_RANK)
+
+
+def scope_completeness(periods: list[dict], keys: tuple[str, ...]) -> dict[tuple, str]:
+    """Worst completeness per scope, for example (provider, billing_account_id, billing_period)."""
+    return _worst_by(periods, keys, "completeness", COMPLETENESS_RANK)
+
+
+def overall_completeness(periods: list[dict]) -> str:
+    """Worst completeness in a report. Nothing to verify reads as unverified, never as verified."""
+    states = [p["completeness"] for p in periods]
+    return min(states, key=COMPLETENESS_RANK.__getitem__) if states else "unverified"
+
+
+def periods_by_completeness(periods: list[dict]) -> dict[str, list[str]]:
+    """Provider-period labels whose completeness is not verified, grouped by state."""
+    worst = totals_completeness(periods)
+    out: dict[str, list[str]] = {}
+    for key in sorted(worst, key=lambda k: tuple(map(str, k))):
+        if worst[key] != "verified":
+            labels = out.setdefault(worst[key], [])
+            if f"{key[0]} {key[1]}" not in labels:
+                labels.append(f"{key[0]} {key[1]}")
     return out
 
 

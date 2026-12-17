@@ -44,7 +44,8 @@ CATALOG: list[CheckSpec] = [
     CheckSpec("CL-ING-002", "No file supplied twice", "ingestion",
               "Byte-identical files (same SHA-256) would double count every row."),
     CheckSpec("CL-ING-003", "Manifest completeness", "ingestion",
-              "Every data file a provider manifest lists is present, and no unlisted file sits beside it."),
+              "Every data file a provider manifest lists is present, and no unlisted file sits beside it. "
+              "Without a manifest, completeness is unverified (WARN), whatever the finality."),
     CheckSpec("CL-ING-004", "Manifest row counts", "ingestion",
               "Row counts declared by an Azure export manifest match the rows read."),
     CheckSpec("CL-ING-005", "Cost values parse exactly", "ingestion",
@@ -375,7 +376,8 @@ def run_doctor(ws: Workspace) -> DoctorReport:
         scope = " ".join(x for x in (st.provider, st.billing_account_id, st.billing_period, st.currency,
                                      f"({st.cost_basis})") if x)
         if st.finality == "finalized":
-            add(CheckResult("CL-ACC-002", "PASS", f"Finalized: {st.reason}.", scope))
+            add(CheckResult("CL-ACC-002", "PASS", f"Finalized: {st.reason}. Completeness is {st.completeness} "
+                            "(see CL-ING-003).", scope))
         elif st.finality == "preliminary_estimate":
             add(CheckResult("CL-ACC-002", "WARN", f"PRELIMINARY ESTIMATE: {st.reason}. Totals can still change; "
                             "invoice reconciliation is not conclusive.", scope,
@@ -627,9 +629,11 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
     A flattened download can satisfy a key only when its basename is unique.
     """
     if not manifests:
-        add(CheckResult("CL-ING-003", "INFO",
-                        "No provider manifest supplied, so delivery completeness cannot be verified.",
-                        remediation="Include the export's manifest JSON alongside the data files."))
+        add(CheckResult("CL-ING-003", "WARN",
+                        "Completeness unverified: no provider manifest supplied, so a missing file or partition "
+                        "would not be detected. A finalized period can still be incomplete.",
+                        remediation="Include the export's manifest JSON alongside the data files, or accept "
+                        "the risk; --require-complete turns this into exit 1."))
         add(CheckResult("CL-ING-004", "SKIP", "No manifest row counts to compare."))
         return
     claimed: dict[int, list] = defaultdict(list)
@@ -678,6 +682,16 @@ def _manifest_checks(sources: list[LoadedSource], manifests: list[Manifest], add
                         f"{s.file.path.parent.name}/{s.file.path.name} sits inside the delivery folder of "
                         f"{m.path.name} but is not listed in it. It could overlap this delivery.",
                         s.file.display_name, "Supply only the manifest and matching partitions for this delivery."))
+    stale_ids = {s.file.source_id for _, s in stale}
+    unlisted = [_src_name(s) for s in sources if s.mapping is not None
+                and s.file.source_id not in claimed and s.file.source_id not in stale_ids]
+    if unlisted:
+        add(CheckResult("CL-ING-003", "WARN",
+                        f"Completeness unverified for {len(unlisted)} file(s) that no manifest lists: "
+                        f"{', '.join(unlisted[:5])}{' ...' if len(unlisted) > 5 else ''}. A missing file or "
+                        "partition of their delivery would not be detected.",
+                        remediation="Include each export's manifest JSON alongside its data files.",
+                        metrics={"unlisted": unlisted}))
 
     # Two complete deliveries of the same export and period.
     groups: dict[tuple, list] = defaultdict(list)
