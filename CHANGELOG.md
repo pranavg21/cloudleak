@@ -10,6 +10,8 @@ All notable changes are documented here. This project uses semantic versioning; 
 These changes can alter an exit code or a parsed output for existing users:
 
 - A timestamp with a non-UTC offset or a named time zone now exits 2 instead of being converted.
+- A billing period start on the last day of a month at a time other than 00:00 UTC (a local midnight
+  converted to UTC, such as 2026-09-30T18:30:00Z) now exits 2 instead of assigning the previous month.
 - Without a provider manifest, `CL-ING-003` is now a WARN. `--fail-on warn` therefore exits 1 for
   manifest-less deliveries; use `--fail-on fail` (the default) to keep exit 0, or supply the manifest.
 - Report periods gain `completeness` and `completeness_reason`; findings CSV gains a trailing
@@ -24,6 +26,10 @@ These changes can alter an exit code or a parsed output for existing users:
 - Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
   sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
   billing month. `Z`, `UTC` and zero offsets such as `+00:00` are accepted.
+- Billing period starts (AWS, Azure and FOCUS; CSV and Parquet, including TIMESTAMPTZ) must begin at 00:00 UTC
+  on the first day. A start on a month's last day at another time exits 2, naming the file, column and value.
+  Other non-midnight starts keep the month of their UTC date and are reported as `CL-ING-006` INFO: Google-style
+  FOCUS views use Los Angeles time, so 07:00 or 08:00 UTC on the 1st is the right month.
 - Finality and completeness are reported separately. Every period carries `completeness` (`verified`,
   `unverified` or `incomplete`) next to `finality` in JSON, text, Markdown, HTML, CSV, SARIF and JUnit output.
   Without a provider manifest, `CL-ING-003` is a WARN (it was INFO), and audit, variance and reconcile print

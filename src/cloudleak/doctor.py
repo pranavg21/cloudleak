@@ -329,6 +329,13 @@ def run_doctor(ws: Workspace) -> DoctorReport:
                             {"rows_without_period": u["no_period"], "rows_without_date": u["no_date"]}))
     else:
         add(CheckResult("CL-ING-006", "PASS", "Every row has a usage date and billing period."))
+    for s in ws.recognized:
+        for column, rows, sample in s.period_start_times:
+            add(CheckResult("CL-ING-006", "INFO",
+                            f"{column}: {rows:,} row(s) start the billing period at a time other than 00:00 UTC "
+                            f"(first: {sample!r}). The month is taken from the UTC date. Google-style FOCUS views "
+                            "state periods in Los Angeles time, so 07:00 or 08:00 UTC on the 1st is the right month.",
+                            _src_name(s), metrics={"rows": rows}))
 
     precise = ws.scalar(r"""SELECT count(*) FROM items
                             WHERE regexp_matches(cost_raw, '^[+-]?[0-9]*\.[0-9]{12}[0-9]*[1-9][0-9]*$')""")

@@ -45,6 +45,11 @@ def _resource_error(exc: duckdb.Error) -> InputError:
     return InputError(reason, hint="Check file access, permissions and space in --temp-dir.")
 
 
+PERIOD_START_HINT = (
+    "Billing timestamps must be UTC, and a billing period must start at 00:00 UTC on its first day. Converting "
+    "a local midnight to UTC is not a fix: 2026-10-01T00:00:00+05:30 becomes 2026-09-30T18:30:00Z, which is the "
+    "previous month. Re-export the data in UTC from the provider.")
+
 MACROS = [
     gcp_adapter.CREDIT_JSON_MACRO,
     # Place the decimal point in a bounded significant-digit string. This
@@ -134,6 +139,8 @@ class LoadedSource:
     mapping: Mapping | None
     basis_evidence: str | None = None
     header_issues: list[str] = field(default_factory=list)
+    # (column, rows, first value) for billing period starts that are not 00:00 UTC (doctor reports INFO)
+    period_start_times: list[tuple[str, int, str]] = field(default_factory=list)
 
     @property
     def provider(self) -> str | None:
@@ -423,9 +430,12 @@ class Workspace:
             mapping = ADAPTERS[name].build(cols)
         if mapping is not None and src.fmt == "parquet":
             _parquet_money_precision(description, mapping)
+        period_start_times = []
         if mapping is not None:
             self._refuse_non_utc_timestamps(src, table, cols)
-        return LoadedSource(src, table, rows, cols.original, name, score, mapping, basis_evidence, issues)
+            period_start_times = self._check_period_starts(src, table, cols)
+        return LoadedSource(src, table, rows, cols.original, name, score, mapping, basis_evidence, issues,
+                            period_start_times)
 
     def _refuse_non_utc_timestamps(self, src: SourceFile, table: str, cols: Columns) -> None:
         """Converting a local offset would move charges into another day, or a whole file into another month."""
@@ -438,9 +448,30 @@ class Workspace:
             if row:
                 raise InputError(
                     f"{src.display_name}: column {name} has a timestamp with a non-UTC offset: {row[0]!r}",
-                    hint="CloudLeak reads billing timestamps as UTC and never converts them. "
-                    "Re-export with UTC times (Z or +00:00).",
-                )
+                    hint=PERIOD_START_HINT)
+
+    def _check_period_starts(self, src: SourceFile, table: str, cols: Columns) -> list[tuple[str, int, str]]:
+        """A period start on a month's last day, not at midnight, is a local midnight converted to UTC: its
+        month is the previous one, so refuse it. Report other non-midnight starts (Los Angeles time in
+        Google-style FOCUS views: 07:00 or 08:00 UTC on the 1st); their UTC date gives the right month."""
+        found = []
+        for name in cols.original:
+            if name not in cols.period_columns:
+                continue
+            ref = quote_ident(name)
+            shifted, other, sample = self.con.execute(f"""
+                WITH starts AS (SELECT {ref} AS v, cl_ts(TRIM({ref})) AS ts, __cl_row FROM {quote_ident(table)})
+                SELECT arg_min(v, __cl_row) FILTER (WHERE CAST(ts AS DATE) = last_day(ts)),
+                       count(*), arg_min(v, __cl_row)
+                FROM starts WHERE CAST(ts AS TIME) <> TIME '00:00:00'""").fetchone()
+            if shifted is not None:
+                raise InputError(
+                    f"{src.display_name}: column {name} starts a billing period on the last day of a month at "
+                    f"a time other than 00:00 UTC: {shifted!r}. That is a local midnight converted to UTC, and "
+                    "it would assign the period to the previous month.", hint=PERIOD_START_HINT)
+            if other:
+                found.append((name, other, sample))
+        return found
 
     def _root_of(self, path: Path) -> Path:
         for root in sorted(self.discovery.roots, key=lambda r: len(str(r)), reverse=True):
