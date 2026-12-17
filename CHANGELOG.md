@@ -22,6 +22,10 @@ All notable changes are documented here. This project uses semantic versioning; 
   bidirectional overrides visibly (`\x1b`), so a resource ID can no longer clear the screen or forge a
   `MATCH` line. Markdown escapes `[`, `]`, backticks, `|` and `<`; JSON escapes DEL, C1 and bidi controls
   losslessly. Error messages, `resolve` output and the redaction report use the same functions.
+- Release pipeline: the full CI matrix runs on the tagged commit before the build. The container job waits
+  for the approved PyPI release and builds the image from that attested wheel, after verifying its
+  attestation, instead of rebuilding from source. The base image is pinned by digest and Dependabot
+  updates it. Building the image locally now needs `python -m build --wheel` first.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

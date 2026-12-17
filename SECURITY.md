@@ -53,7 +53,10 @@ the host platform when POSIX permission bits do not apply.
 - One runtime dependency (`duckdb`).
 - Releases are built in GitHub Actions and published to PyPI with trusted publishing (OIDC, no stored
   tokens), with build-provenance attestations and a CycloneDX SBOM attached to each GitHub release.
-- The container image is built from the same source and attested.
+- Before anything is built, the release runs the full CI matrix (every OS and Python, the oldest DuckDB) on
+  the tagged commit. The container image is published only after the PyPI release is approved and uploaded,
+  and it installs that exact wheel after verifying its provenance attestation. Its base image is pinned by
+  digest, and the image carries its own attestation.
 - CI audits runtime dependencies with `pip-audit` and Dependabot watches dependencies and actions.
 
 Verify a downloaded wheel's provenance with the GitHub CLI:

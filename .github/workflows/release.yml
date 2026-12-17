@@ -7,7 +7,13 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    # The full CI matrix (every OS and Python, the oldest DuckDB, lint, package, container and Action
+    # jobs) must pass on exactly the tagged commit before anything is built for release.
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -67,7 +73,9 @@ jobs:
           generate_release_notes: true
 
   container:
-    needs: build
+    # Runs only after a reviewer approved the pypi environment and the upload succeeded. The image
+    # installs the exact wheel publish-pypi attested, after verifying that attestation.
+    needs: publish-pypi
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,6 +84,14 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Verify the wheel's build provenance before building on it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify dist/*.whl --repo "$GITHUB_REPOSITORY"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io

@@ -235,6 +235,12 @@ with 1,250,000 rows, `--memory-limit 1GB` and two threads, peak process RSS reac
 
 ## Air-gapped and container use
 
+The image installs a wheel from `dist/` on a digest-pinned base, so build the wheel first:
+
+```bash
+python -m pip install build && python -m build --wheel
+```
+
 ```bash
 docker build -t cloudleak .
 ```
