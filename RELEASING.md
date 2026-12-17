@@ -12,6 +12,10 @@ ci ──► build ──► publish-pypi ──┬──► github-release
           SBOM)
 ```
 
+Every release starts as a release candidate, `vX.Y.Zrc1`. PyPI treats it as a pre-release (pip installs it
+only with `--pre` or an exact pin), and GitHub marks its release as a pre-release. After the candidate is
+verified, a small pull request sets `X.Y.Z` for the final tag.
+
 Nothing is published before a reviewer approves the `pypi` environment. A released version number
 belongs to its tag only: right after a release, `main` moves to the next `.dev0` version, and the CI
 `version` job (`scripts/check_version.py`) fails on any later commit that still claims the released
@@ -29,15 +33,16 @@ Check these once, in Settings, because a workflow cannot enforce them:
 ## 1. Prepare the release pull request
 
 1. Branch from `main`.
-2. In `src/cloudleak/_version.py`, set `X.Y.Z`.
-3. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` with the planned tag date. List
-   changes that alter an exit code or an output field under `### Upgrade notes`.
-4. In `README.md`, update the Action example to `uses: pranavg21/cloudleak@vX.Y.Z` and the "Project
+2. In `src/cloudleak/_version.py`, set `X.Y.Zrc1`.
+3. In `CHANGELOG.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` with the planned tag date of the
+   final release. The candidate's notes sit under the final version's heading. List changes that alter an
+   exit code or an output field under `### Upgrade notes`.
+4. In `README.md`, update the Action example to `uses: pranavg21/cloudleak@vX.Y.Zrc1` and the "Project
    status" line.
 5. Run `python -m pytest`. `tests/test_versioning.py` checks steps 2 to 4.
 6. Open the pull request. Merge only when CI is green on every job.
 
-## 2. Tag and publish
+## 2. Tag and publish the release candidate
 
 The repository squash-merges, so tag the commit on `main`, not a commit on the branch:
 
@@ -50,11 +55,11 @@ git show origin/main:src/cloudleak/_version.py
 ```
 
 ```bash
-git tag -a vX.Y.Z -m "CloudLeak X.Y.Z" origin/main
+git tag -a vX.Y.Zrc1 -m "CloudLeak X.Y.Zrc1" origin/main
 ```
 
 ```bash
-git push origin vX.Y.Z
+git push origin vX.Y.Zrc1
 ```
 
 In the Actions tab, open the Release run. Approve the `pypi` environment only after all of these hold:
@@ -64,8 +69,14 @@ In the Actions tab, open the Release run. Approve the `pypi` environment only af
 - the `dist` artifact holds one wheel, one sdist and `cloudleak-sbom.cdx.json`.
 
 After approval, `publish-pypi` uploads to PyPI. `github-release` and `container` then run in parallel.
+The GitHub release of a candidate is marked as a pre-release.
 
-## 3. Verify what was published
+## 3. Verify the candidate
+
+Run these with `X.Y.ZrcN` in place of `X.Y.Z`. Run the candidate against real exports you are allowed to
+use, on the platforms you support. If verification finds a problem, fix it in a pull request that also sets
+`X.Y.Zrc(N+1)`, then tag and verify that candidate. The CI `version` job refuses any other commit after a
+candidate's tag that still carries its version.
 
 ```bash
 python -m venv /tmp/cl && /tmp/cl/bin/pip install "cloudleak-cli==X.Y.Z" && /tmp/cl/bin/cloudleak --version
@@ -83,7 +94,15 @@ docker run --rm --network=none ghcr.io/pranavg21/cloudleak:vX.Y.Z --version
 gh attestation verify oci://ghcr.io/pranavg21/cloudleak:vX.Y.Z --repo pranavg21/cloudleak
 ```
 
-## 4. Move main to the next development version
+## 4. Release the final version
+
+1. Open a small pull request: set `src/cloudleak/_version.py` to `X.Y.Z`, the README Action example to
+   `uses: pranavg21/cloudleak@vX.Y.Z`, and the "Project status" line. Keep the changelog heading, and
+   update its date if the final tag is on another day.
+2. Merge it, then tag and push `vX.Y.Z` on that commit of `main`, as in step 2.
+3. Approve the `pypi` environment after the same checks, and verify with the commands in section 3.
+
+## 5. Move main to the next development version
 
 Do this right away. CI on `main` fails until it lands.
 

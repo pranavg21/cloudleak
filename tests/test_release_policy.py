@@ -74,3 +74,8 @@ def test_every_base_image_is_pinned_by_digest():
 def test_dependabot_updates_the_pinned_base_image():
     config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     assert re.search(r"package-ecosystem: docker\b", config)
+
+
+def test_release_candidates_are_github_prereleases():
+    release = jobs("release.yml")["github-release"]
+    assert re.search(r"^ +prerelease: \$\{\{ contains\(github\.ref_name, 'rc'\) \}\}$", release, re.MULTILINE)

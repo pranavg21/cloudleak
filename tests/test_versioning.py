@@ -18,13 +18,13 @@ from cloudleak import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_version.py"
-RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:rc\d+)?")  # a final release or a release candidate
 DEV = re.compile(r"(\d+)\.(\d+)\.(\d+)\.dev\d+")
 
 
 def base(version: str) -> tuple[int, ...]:
     match = RELEASE.fullmatch(version) or DEV.fullmatch(version)
-    assert match, f"{version} is neither X.Y.Z nor X.Y.Z.devN"
+    assert match, f"{version} is neither X.Y.Z, X.Y.ZrcN nor X.Y.Z.devN"
     return tuple(map(int, match.groups()))
 
 
@@ -38,7 +38,8 @@ def test_changelog_matches_the_version():
         assert headings[0] == "Unreleased"
     else:
         assert "Unreleased" not in headings, "a release version cannot carry unreleased notes"
-        assert re.fullmatch(rf"{re.escape(__version__)} \(\d{{4}}-\d{{2}}-\d{{2}}\)", headings[0]), headings[0]
+        final = ".".join(map(str, base(__version__)))  # a candidate's notes sit under its final version
+        assert re.fullmatch(rf"{re.escape(final)} \(\d{{4}}-\d{{2}}-\d{{2}}\)", headings[0]), headings[0]
 
 
 def test_documented_action_refs_are_release_tags():
@@ -95,3 +96,29 @@ def test_ci_runs_the_version_check_with_tags():
     jobs = dict(zip(parts[1::2], parts[2::2]))
     assert "fetch-depth: 0" in jobs.get("version", "")
     assert "python scripts/check_version.py" in jobs["version"]
+
+
+@pytest.fixture
+def rc_repo(tmp_path):
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "release candidate 1.0.0rc1")
+    git(tmp_path, "tag", "v1.0.0rc1")
+    return tmp_path
+
+
+def test_a_release_candidate_is_allowed_on_its_tag(rc_repo):
+    assert check(rc_repo, "1.0.0rc1").returncode == 0
+
+
+def test_a_release_candidate_is_refused_after_its_tag_without_crashing(rc_repo):
+    git(rc_repo, "commit", "-q", "--allow-empty", "-m", "later work")
+    result = check(rc_repo, "1.0.0rc1")
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "1.0.0rc2" in result.stderr and "1.0.0 " in result.stderr
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "1.0.0rc2"])
+def test_the_final_version_or_next_candidate_follows_a_candidate(rc_repo, version):
+    git(rc_repo, "commit", "-q", "--allow-empty", "-m", "set the next version")
+    assert check(rc_repo, version).returncode == 0
