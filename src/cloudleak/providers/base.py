@@ -55,6 +55,7 @@ class Columns:
     original: list[str]
     by_norm: dict[str, str] = field(default_factory=dict)
     collisions: list[tuple[str, str]] = field(default_factory=list)
+    timestamp_columns: set[str] = field(default_factory=set)  # source columns read through ts()
 
     @classmethod
     def from_names(cls, names: list[str]) -> Columns:
@@ -98,6 +99,7 @@ class Columns:
         return NULL_MONEY if expr == NULL_STR else f"cl_money({expr})"
 
     def ts(self, *names: str) -> str:
+        self.timestamp_columns.update(self.by_norm[n] for n in names if n in self.by_norm)
         expr = self.text(*names)
         return "CAST(NULL AS TIMESTAMP)" if expr == NULL_STR else f"cl_ts({expr})"
 

@@ -5,6 +5,9 @@ All notable changes are documented here. This project uses semantic versioning; 
 
 ## Unreleased
 
+- Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
+  sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
+  billing month. `Z`, `UTC` and zero offsets such as `+00:00` are accepted.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.

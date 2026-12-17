@@ -72,8 +72,8 @@ MACROS = [
         THEN TRY_CAST(x AS {SQL_MONEY})
         WHEN regexp_full_match(x, '[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+')
         THEN TRY_CAST(cl_scientific_money(x) AS {SQL_MONEY}) END""",
-    # Timestamps: ISO 8601 (with or without zone), BigQuery's '... UTC',
-    # Azure's MM/DD/YYYY, and compact YYYYMMDD. Zoned values become UTC.
+    # Timestamps: ISO 8601 (zone-less or UTC), BigQuery's '... UTC',
+    # Azure's MM/DD/YYYY, and compact YYYYMMDD.
     """CREATE MACRO cl_parse_ts(x) AS COALESCE(
         CAST(TRY_CAST(x AS TIMESTAMPTZ) AS TIMESTAMP),
         TRY_STRPTIME(x, '%m/%d/%Y'),
@@ -84,6 +84,14 @@ MACROS = [
         TRY_STRPTIME(x, '%Y%m%dT%H%M%SZ'))""",
     """CREATE MACRO cl_ts(x) AS CASE WHEN cl_parse_ts(x) >= TIMESTAMP '0001-01-01'
         AND cl_parse_ts(x) < TIMESTAMP '10000-01-01' THEN cl_parse_ts(x) END""",
+    # The zone designator that follows an ISO 8601 date and time ('' when there is none).
+    """CREATE MACRO cl_ts_zone(x) AS regexp_extract(x,
+        '^[0-9]{4}-?[0-9]{2}-?[0-9]{2}(?:[T ][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2}(?:[.,][0-9]+)?)?)?)?\\s*(.*)$', 1)""",
+    # Billing timestamps are UTC. Z, UTC and zero offsets are accepted; any other
+    # offset is refused at load time instead of being shifted into another day or month.
+    """CREATE MACRO cl_non_utc_ts(x) AS NOT (suffix(x, 'Z') OR suffix(x, 'UTC')) AND cl_ts_zone(x) <> ''
+        AND NOT regexp_full_match(cl_ts_zone(x), '[Zz]|UTC|[+-]00(?::?00)?')
+        AND cl_parse_ts(x) IS NOT NULL""",
 ]
 
 SERVICE_CATEGORY_SQL = """CASE
@@ -393,7 +401,24 @@ class Workspace:
             mapping = ADAPTERS[name].build(cols)
         if mapping is not None and src.fmt == "parquet":
             _parquet_money_precision(description, mapping)
+        if mapping is not None:
+            self._refuse_non_utc_timestamps(src, table, cols)
         return LoadedSource(src, table, rows, cols.original, name, score, mapping, basis_evidence, issues)
+
+    def _refuse_non_utc_timestamps(self, src: SourceFile, table: str, cols: Columns) -> None:
+        """Converting a local offset would move charges into another day, or a whole file into another month."""
+        for name in cols.original:
+            if name not in cols.timestamp_columns:
+                continue
+            ref = quote_ident(name)
+            row = self.con.execute(
+                f"SELECT {ref} FROM {quote_ident(table)} WHERE cl_non_utc_ts(TRIM({ref})) LIMIT 1").fetchone()
+            if row:
+                raise InputError(
+                    f"{src.display_name}: column {name} has a timestamp with a non-UTC offset: {row[0]!r}",
+                    hint="CloudLeak reads billing timestamps as UTC and never converts them. "
+                    "Re-export with UTC times (Z or +00:00).",
+                )
 
     def _root_of(self, path: Path) -> Path:
         for root in sorted(self.discovery.roots, key=lambda r: len(str(r)), reverse=True):

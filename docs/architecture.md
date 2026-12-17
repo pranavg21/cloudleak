@@ -26,7 +26,8 @@ allocations outside that budget.
 
 **Everything is read as text first.** Type inference is where billing tools quietly lose precision or
 misread `01/02/2026`. CloudLeak loads every column as VARCHAR and casts explicitly: money to
-`DECIMAL(38,12)` (counting what does not parse), timestamps through an explicit list of formats into UTC.
+`DECIMAL(38,12)` (counting what does not parse), timestamps through an explicit list of formats. Timestamps
+must already be UTC: a value with another offset or a named zone stops the load instead of being converted.
 
 **An explicit CSV dialect.** DuckDB's sniffer can choose a dialect under which a malformed file parses
 "successfully" into the wrong columns. CloudLeak reads the header itself and declares delimiter, quoting
