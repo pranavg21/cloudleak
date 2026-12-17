@@ -3,7 +3,23 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
-## Unreleased
+## 0.1.1 (2026-12-17)
+
+### Upgrade notes
+
+These changes can alter an exit code or a parsed output for existing users:
+
+- A timestamp with a non-UTC offset or a named time zone now exits 2 instead of being converted.
+- Without a provider manifest, `CL-ING-003` is now a WARN. `--fail-on warn` therefore exits 1 for
+  manifest-less deliveries; use `--fail-on fail` (the default) to keep exit 0, or supply the manifest.
+- Report periods gain `completeness` and `completeness_reason`; findings CSV gains a trailing
+  `period_completeness` column and variance CSV a trailing `completeness` column. Markdown no longer wraps
+  resource IDs in code spans.
+- `reconcile` exits 2 when a manifest partition is missing (0.1.0 could report a finalized match).
+- Building the container image locally needs a wheel in `dist/` first (`python -m build --wheel`).
+- The GitHub Action example pins a release tag. `@main` runs unreleased code.
+
+### Changes
 
 - Timestamps with a non-UTC offset or a named time zone stop the run with exit 2, naming the file, column and a
   sample value. They were previously converted to UTC, which could move a whole FOCUS file into the previous
@@ -26,6 +42,9 @@ All notable changes are documented here. This project uses semantic versioning; 
   for the approved PyPI release and builds the image from that attested wheel, after verifying its
   attestation, instead of rebuilding from source. The base image is pinned by digest and Dependabot
   updates it. Building the image locally now needs `python -m build --wheel` first.
+- Release process: [RELEASING.md](RELEASING.md) covers release, verification, rollback and yanking. After a
+  release, main moves to the next `.dev0` version, and CI refuses a released version number on any commit
+  other than its tag, so an install from main is distinguishable from a release.
 - Variance and restatement comparisons fail when a delivery has missing partitions, duplicate files or unreadable
   amounts in scope. Financial comparisons also reject substantial overlap across unverified deliveries, and
   reconciliation flags smaller overlaps as inconclusive. Audit reports with failed checks omit the variance bridge.
