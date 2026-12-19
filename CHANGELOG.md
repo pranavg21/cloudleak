@@ -49,6 +49,7 @@ These changes can alter an exit code or a parsed output for existing users:
   for the approved PyPI release and builds the image from that attested wheel, after verifying its
   attestation, instead of rebuilding from source. The base image is pinned by digest and Dependabot
   updates it. Building the image locally now needs `python -m build --wheel` first.
+- Container: the image now runs Python 3.15 (`python:3.15.3-slim`) instead of 3.12. 0.2.0rc1 shipped on 3.12.
 - Release process: [RELEASING.md](RELEASING.md) covers release, verification, rollback and yanking. After a
   release, main moves to the next `.dev0` version, and CI refuses a released version number on any commit
   other than its tag, so an install from main is distinguishable from a release. Each release starts as a
