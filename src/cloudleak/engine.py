@@ -329,7 +329,7 @@ class Workspace:
             raise InputError(
                 f"could not recognize the billing format of: {names}",
                 hint="Run `cloudleak doctor` for details. Supported: AWS CUR (legacy and 2.0), "
-                "Azure cost exports (EA/MCA, actual and amortized), GCP billing exports, FOCUS 1.0-1.4.",
+                "Azure cost exports (EA/MCA, actual and amortized), GCP billing exports, FOCUS 1.0-1.5.",
             )
         self._build_canonical()
         if independent_paths:

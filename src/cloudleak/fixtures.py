@@ -328,10 +328,11 @@ def _gcp(out: Path, year: int, month: int, scale: int, truth: Truth, growth: Dec
 FOCUS_HEADER = [
     "BilledCost", "EffectiveCost", "ListCost", "ContractedCost", "BillingAccountId", "BillingAccountName",
     "BillingCurrency", "BillingPeriodStart", "BillingPeriodEnd", "ChargeCategory", "ChargeClass",
-    "ChargeDescription", "ChargePeriodStart", "ChargePeriodEnd", "CommitmentDiscountId",
+    "ChargeDescription", "ChargeFrequency", "ChargePeriodStart", "ChargePeriodEnd", "CommitmentDiscountId",
     "CommitmentDiscountStatus", "ConsumedQuantity", "ConsumedUnit", "InvoiceId", "PricingCategory",
-    "ProviderName", "PublisherName", "InvoiceIssuerName", "RegionId", "ResourceId", "ServiceCategory",
-    "ServiceName", "ServiceSubcategory", "SkuId", "SkuMeter", "SubAccountId", "SubAccountName", "Tags",
+    "PricingQuantity", "PricingUnit", "ProviderName", "PublisherName", "InvoiceIssuerName", "RegionId",
+    "ResourceId", "ServiceCategory", "ServiceName", "ServiceSubcategory", "SkuId", "SkuMeter", "SubAccountId",
+    "SubAccountName", "Tags",
 ]
 
 
@@ -341,37 +342,42 @@ def _focus(out: Path, year: int, month: int, truth: Truth, growth: Decimal) -> P
     rows = []
     end = days[-1] + timedelta(days=1)
 
-    def add(cat, desc, svc, scat, meter, resource, qty, price, day, pcat="Standard", status="", effective=None,
-            tags=None):
+    def add(cat, desc, svc, scat, sub, meter, unit, resource, qty, price, day, pcat="Standard", status="",
+            effective=None, tags=None):
         billed = d(Decimal(str(qty)) * Decimal(str(price)))
+        # FOCUS: ConsumedQuantity and ConsumedUnit are null unless the row is usage of a resource,
+        # which excludes purchases and the unused part of a commitment.
+        consumed = cat == "Usage" and status != "Unused"
         rows.append({
             "BilledCost": s(billed), "EffectiveCost": s(d(effective) if effective is not None else billed),
             "ListCost": s(billed), "ContractedCost": s(billed), "BillingAccountId": "synthetic-oci-tenancy",
             "BillingAccountName": MARK, "BillingCurrency": "USD",
             "BillingPeriodStart": f"{period}-01T00:00:00Z", "BillingPeriodEnd": f"{end.isoformat()}T00:00:00Z",
             "ChargeCategory": cat, "ChargeClass": "", "ChargeDescription": desc,
+            "ChargeFrequency": "Recurring" if cat == "Purchase" else "Usage-Based",
             "ChargePeriodStart": f"{day.isoformat()}T00:00:00Z",
             "ChargePeriodEnd": f"{(day + timedelta(days=1)).isoformat()}T00:00:00Z",
             "CommitmentDiscountId": "synthetic-commit-01" if pcat == "Committed" else "",
-            "CommitmentDiscountStatus": status, "ConsumedQuantity": s(d(qty)), "ConsumedUnit": "Hours",
-            "InvoiceId": "", "PricingCategory": pcat, "ProviderName": "Synthetic Cloud",
+            "CommitmentDiscountStatus": status, "ConsumedQuantity": s(d(qty)) if consumed else "",
+            "ConsumedUnit": unit if consumed else "", "InvoiceId": "", "PricingCategory": pcat,
+            "PricingQuantity": s(d(qty)), "PricingUnit": unit, "ProviderName": "Synthetic Cloud",
             "PublisherName": "Synthetic Cloud", "InvoiceIssuerName": "Synthetic Cloud", "RegionId": "us-ashburn-1",
-            "ResourceId": resource, "ServiceCategory": scat, "ServiceName": svc, "ServiceSubcategory": "",
+            "ResourceId": resource, "ServiceCategory": scat, "ServiceName": svc, "ServiceSubcategory": sub,
             "SkuId": "SYN-" + meter[:6].upper(), "SkuMeter": meter, "SubAccountId": "synthetic-compartment",
             "SubAccountName": "synthetic-compartment", "Tags": json.dumps(tags) if tags else "",
         })
         truth.add("synthetic cloud", "billed", period, "USD", billed, cat.lower())
 
     for day in days:
-        add("Usage", "Compute VM.Standard.E4", "Compute", "Compute", "OCPU Hours", "ocid1.instance.syn.app01",
-            48, "0.025", day, tags={"team": "app"})
-        add("Usage", "Block Volume", "Block Storage", "Storage", "GB Month", "ocid1.volume.syn.app01",
-            d(Decimal(1000) * (1 + growth) / len(days)), "0.0255", day)
+        add("Usage", "Compute VM.Standard.E4", "Compute", "Compute", "Virtual Machines", "OCPU Hours", "Hours",
+            "ocid1.instance.syn.app01", 48, "0.025", day, tags={"team": "app"})
+        add("Usage", "Block Volume", "Block Storage", "Storage", "Block Storage", "GB Month", "GB-Months",
+            "ocid1.volume.syn.app01", d(Decimal(1000) * (1 + growth) / len(days)), "0.0255", day)
         # FOCUS: unused commitment is BilledCost 0, EffectiveCost > 0 (billed by the purchase row).
-        add("Usage", "Unused commitment", "Compute", "Compute", "Commitment", "ocid1.commitment.syn.01", 1, "0",
-            day, pcat="Committed", status="Unused", effective="4.50")
-    add("Purchase", "Monthly commitment fee", "Compute", "Compute", "Commitment", "ocid1.commitment.syn.01",
-        1, "135.00", days[0], pcat="Committed", effective="0")
+        add("Usage", "Unused commitment", "Compute", "Compute", "Virtual Machines", "Commitment", "Hours",
+            "ocid1.commitment.syn.01", 1, "0", day, pcat="Committed", status="Unused", effective="4.50")
+    add("Purchase", "Monthly commitment fee", "Compute", "Compute", "Virtual Machines", "Commitment", "Hours",
+        "ocid1.commitment.syn.01", 1, "135.00", days[0], pcat="Committed", effective="0")
     path = _write(out / f"{MARK}-focus-1.2-{period}.csv", FOCUS_HEADER, rows)
     truth.files.append(path)
     return path

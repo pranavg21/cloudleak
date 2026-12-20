@@ -43,8 +43,11 @@ NUMERIC_RE = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?
 
 # ---------------------------------------------------------------- registry
 DROP_EXACT = {"additional_info", "x_additional_info", "service_info1", "service_info2", "product_comment",
-              "project_ancestors"}  # GCP folder and organization display names
-TAG_EXACT = {"tags", "resource_tags", "labels", "project_labels", "system_labels", "cost_category",
+              "project_ancestors",  # GCP folder and organization display names
+              # FOCUS JSON objects whose properties are provider-defined: a requester's display name and
+              # network details (1.5), allocation method parameters (1.3) and program eligibility (1.4).
+              "requester_details", "allocated_method_details", "commitment_program_eligibility_details"}
+TAG_EXACT = {"tags", "allocated_tags", "resource_tags", "labels", "project_labels", "system_labels", "cost_category",
              "x_tags", "resource_labels", "x_cost_categories", "cost_categories"}
 TAG_PREFIXES = ("resource_tags_", "cost_category_", "user_", "tag_", "label_")
 # An exact registry prevents a customer-defined column containing a word like "cost"
@@ -64,7 +67,7 @@ NUMBERS = {
     "contracted_unit_price", "list_unit_price", "pricing_currency_contracted_unit_price",
     "pricing_currency_effective_cost", "pricing_currency_list_unit_price", "currency_conversion_rate",
     "cost_at_list_consumption_model", "cost_at_effective_price_default", "amount", "invoice_total",
-    "invoice_detail_amount", "billed_cost_in_usd",
+    "invoice_detail_amount", "billed_cost_in_usd", "commitment_discount_quantity",
 }
 DATES = {
     "date", "usage_date", "usage_date_time", "billing_period_start", "billing_period_end",
@@ -128,6 +131,8 @@ PRIVATE = {
     "customer_tenant_id", "reseller_name", "reseller_mpn_id", "partner_name", "partner_tenant_id", "cost_center",
     "cost_allocation_rule_name", "product_order_id", "product_order_name", "plan_name", "offer_id",
     "previous_invoice_id", "subscription_instance_id", "adjustment_info_id",
+    # FOCUS 1.3 split cost allocation and 1.5 requester attribution
+    "allocated_resource_id", "allocated_resource_name", "principal_id", "credential_id",
 }
 TEXT = {
     "service", "sku", "project", "resource", "usage", "consumption_model",
@@ -146,6 +151,7 @@ TEXT = {
     "product_location", "line_item_availability_zone", "line_item_pricing_unit", "line_item_product_code",
     "line_item_usage_type", "line_item_operation", "charge_frequency", "location", "contract_applied",
     "part_number", "adjustment_info_mode", "adjustment_info_type", "x_discounts",
+    "commitment_discount_unit", "allocated_method_id", "allocated_service_name",
 }
 REGISTERED = NUMBERS | DATES | CURRENCIES | PUBLIC.keys() | PRIVATE | TEXT | TAG_EXACT | DROP_EXACT | {"credits"}
 
@@ -174,6 +180,7 @@ def kind_for(column: str) -> str:
                         ("project", "proj"), ("resource_group", "rg"), ("invoice", "inv"), ("_arn", "arn"),
                         ("resource", "res"), ("instance", "res"), ("global_name", "res"), ("tag", "tag"),
                         ("label", "tag"), ("cost_category", "tag"), ("email", "email"), ("user", "user"),
+                        ("principal", "user"), ("credential", "cred"),
                         ("owner", "user")):
         if token in n:
             return kind

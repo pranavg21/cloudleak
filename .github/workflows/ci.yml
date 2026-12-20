@@ -77,6 +77,33 @@ jobs:
       - run: python -m pip install -e ".[dev]" "duckdb==1.3.2"
       - run: python -m pytest
 
+  focus-conformance:
+    # The FinOps Foundation's validator checks the synthetic FOCUS sample that the tests and demo use.
+    # Rules it fails are errors unless scripts/check_focus_conformance.py lists them as validator defects.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Validate the generated FOCUS sample with focus-validator
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/fv"
+          "$RUNNER_TEMP/fv/bin/pip" install --disable-pip-version-check --quiet focus-validator==2.3.0
+          python -c "import sys; from cloudleak.fixtures import generate; generate(sys.argv[1])" "$RUNNER_TEMP/sample"
+          # focus-validator 2.3.0 reads its currency list relative to the working directory.
+          site="$("$RUNNER_TEMP/fv/bin/python" -c 'import focus_validator, os; print(os.path.dirname(os.path.dirname(focus_validator.__file__)))')"
+          results=()
+          for f in "$RUNNER_TEMP"/sample/*/focus/*.csv; do
+            out="$RUNNER_TEMP/$(basename "$f").xml"
+            (cd "$site" && "$RUNNER_TEMP/fv/bin/focus-validator" --data-file "$f" --validate-version 1.2 \
+              --block-download --output-type unittest --output-destination "$out")
+            results+=("$out")
+          done
+          python scripts/check_focus_conformance.py "${results[@]}"
+
   package:
     runs-on: ubuntu-latest
     steps:

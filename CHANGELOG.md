@@ -5,6 +5,20 @@ All notable changes are documented here. This project uses semantic versioning; 
 
 ## Unreleased
 
+- FOCUS 1.5 (December 2026): files carrying its new columns (`AllocatedServiceName`, `PrincipalId`,
+  `CredentialId`, `RequesterDetails`) are labeled 1.5 instead of 1.4, and a delivery with every 1.5 column
+  reconciles in CI.
+- `redact` no longer stops on official FOCUS columns. Twelve, added from FOCUS 1.1 to 1.5, were missing
+  from its registry, so a full FOCUS export from 1.1 onward needed `--drop-unclassified`. `PrincipalId`,
+  `CredentialId`, `AllocatedResourceId` and `AllocatedResourceName` now receive aliases, `AllocatedTags`
+  is handled like `Tags`, and the free-form JSON columns `RequesterDetails`, `AllocatedMethodDetails` and
+  `CommitmentProgramEligibilityDetails` are dropped.
+- The bundled FOCUS 1.2 sample (and `cloudleak demo`) is now valid FOCUS. The FinOps Foundation's
+  `focus-validator` failed it on 32 rules: it lacked the mandatory `PricingQuantity` and `PricingUnit`
+  columns and filled `ConsumedQuantity` on purchase and unused-commitment rows, where the spec requires
+  null. CloudLeak's FOCUS tests had therefore never seen a spec-conformant unused commitment row; they
+  now do, with unchanged totals. A CI job now runs `focus-validator` on the generated sample, so it
+  cannot drift out of the spec again.
 - Python 3.14 and 3.15 are tested in CI and declared in the package classifiers. CI also runs weekly on
   main, so a new DuckDB release is tested before users hit it.
 
