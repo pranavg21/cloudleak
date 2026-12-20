@@ -57,6 +57,7 @@ reason [schema quirk reports](https://github.com/pranavg21/cloudleak/issues/new?
 | A provider missing from one month | doctor WARN; variance reports an export gap, not "discontinued spend" | `test_d3_missing_provider_is_an_export_gap_not_discontinued_spend` |
 | Unwritable output, missing path | exit 2 with the path, no traceback | `test_d4_unwritable_output_is_actionable` |
 | Redaction: unclassified column; residual identifier | exit 2, output discarded | `test_unclassified_column_fails_closed`, `test_residual_gate_catches_leak` |
+| Redaction: every official FOCUS 1.0–1.5 Cost and Usage column | has a rule; 1.5 requester identity aliased or dropped | `test_every_official_column_has_a_redaction_rule`, `test_redacting_a_full_15_delivery_hides_requester_identity` |
 
 ## Not yet tested
 

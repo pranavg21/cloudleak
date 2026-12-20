@@ -193,8 +193,10 @@ export from the provider. Converting a rounded value to text yourself cannot res
 Floating-point usage quantities alone do not block redaction.
 
 The explicit column registry keeps numeric amounts and quantities, dates, recognized currency codes and
-billing categories. Structured GCP credits retain each amount. Unknown columns stop publication unless
-you choose `--drop-unclassified`. Diagnostics and the dropped-column inventory use column positions.
+billing categories. Structured GCP credits retain each amount. Every FOCUS 1.0–1.5 Cost and Usage column
+has a rule: FOCUS 1.5 `PrincipalId` and `CredentialId` receive aliases, and the free-form JSON columns
+`RequesterDetails`, `AllocatedMethodDetails` and `CommitmentProgramEligibilityDetails` are dropped.
+Unknown columns stop publication unless you choose `--drop-unclassified`. Diagnostics and the dropped-column inventory use column positions.
 
 Before publication, CloudLeak reads the completed bundle and checks its member names, headers, data
 cells and report. The report counts the CSV data cells checked. The default key lives in

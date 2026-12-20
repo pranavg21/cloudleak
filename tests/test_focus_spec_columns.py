@@ -81,3 +81,29 @@ def test_a_full_15_delivery_reconciles(tmp_path):
         assert ws.sources[0].to_dict()["focus_version"] == "1.5"
         result = reconcile(ws, [Expectation(Decimal("11.50"), "USD", "INV-15")])[0]
         assert result.difference == 0
+
+
+@pytest.mark.parametrize("column", [c for v in FOCUS_COLUMNS.values() for c in v])
+def test_every_official_column_has_a_redaction_rule(column):
+    from cloudleak.redact import classify
+
+    assert classify(column) != "UNCLASSIFIED"
+
+
+def test_redacting_a_full_15_delivery_hides_requester_identity(tmp_path):
+    from cloudleak.engine import Workspace
+    from cloudleak.redact import redact
+    from tests.conftest import write_csv
+
+    rows = full_15_rows()
+    p = write_csv(tmp_path / "in" / "focus15.csv", list(rows[0]), rows)
+    out = tmp_path / "out"
+    redact([str(p)], str(out), key_file=str(tmp_path / "k"))
+    text = "".join(f.read_text() for f in out.glob("*.csv"))
+    for secret in ("alice@corp.example", "AKIASYNTHETIC0000001", "203.0.113.7", "Alice", "vm-1", "payments"):
+        assert secret not in text
+    header = text.splitlines()[0].split(",")
+    assert "principal_id" in header and "credential_id" in header  # pseudonymized, so still countable
+    assert "requester_details" not in header  # free-form JSON: dropped
+    with Workspace([str(f) for f in out.glob("*.csv")]) as ws:
+        assert ws.sources[0].to_dict()["focus_version"] == "1.5"
