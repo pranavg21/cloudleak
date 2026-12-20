@@ -128,7 +128,7 @@ version markers, invoice scope and precision in [`test_invoice_scope_precision.p
 | AWS legacy CUR and CUR 2.0 | Slash-named legacy CSV and named CUR 2.0 projections including split allocation, credits, refunds, RI-only and Savings Plans-only cases. Billed totals use unblended cost. | All-option exports and contractual net discounts |
 | Azure Cost Management | Actual and amortized exports kept separate; selected EA, MCA, MOSP and MPA fields. MCA control checks billing-currency list cost. | Partner Center invoices, taxes and credits absent from the export |
 | Google Cloud Billing | Flattened standard/detailed CSV and nested Parquet, including repeated credits and late usage assigned by invoice month | Full 2026 CUD migration and fee-offset handling |
-| FOCUS Cost and Usage | Synthetic normative headers for 1.0–1.4; AWS 1.2 and selected Microsoft 1.0/1.2 export projections | Vendor-wide conformance and complete GCP/OCI delivery coverage |
+| FOCUS Cost and Usage | Synthetic normative headers for 1.0–1.4, and every 1.5 column in CI; AWS 1.2 and selected Microsoft 1.0/1.2 export projections | Vendor-wide conformance and complete GCP/OCI delivery coverage |
 
 **Finality and completeness are separate facts.** *Finality* is the provider's invoice state (for AWS, every
 line carries `bill_invoice_id`). *Completeness* is whether every file of the delivery arrived, and only a

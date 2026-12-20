@@ -1,4 +1,4 @@
-"""FOCUS adapter (FinOps Open Cost and Usage Specification 1.0 - 1.4).
+"""FOCUS adapter (FinOps Open Cost and Usage Specification 1.0 - 1.5).
 
 CloudLeak reads FOCUS; it does not certify it. For normative conformance use
 the FinOps Foundation's focus_validator. What CloudLeak adds is the semantic
@@ -16,6 +16,9 @@ from cloudleak.providers.base import Columns, Mapping, _usage_pair, month_start
 
 # Columns whose presence distinguishes a FOCUS version (normalized names).
 VERSION_MARKERS: list[tuple[str, tuple[str, ...]]] = [
+    # 1.5 columns are conditional on the operating model (requester attribution, split cost allocation),
+    # so a 1.5 delivery without them is labeled by its newest present marker.
+    ("1.5", ("allocated_service_name", "principal_id", "credential_id", "requester_details")),
     ("1.4", ("invoice_detail_id", "commitment_program_eligibility_details")),
     ("1.3", ("service_provider_name", "host_provider_name", "contract_applied", "allocated_method_details",
              "allocated_method_id", "allocated_resource_id", "allocated_resource_name", "allocated_tags")),

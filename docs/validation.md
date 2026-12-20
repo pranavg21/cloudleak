@@ -34,6 +34,7 @@ reason [schema quirk reports](https://github.com/pranavg21/cloudleak/issues/new?
 | GCP 2026 spend-based CUD change (`consumption_model`) | TESTED (detected) | PARTIAL | PARTIAL | Mixed shapes flagged (CL-DQ-007); net-cost semantics after the change not confirmed against Google's documentation |
 | GCP console "Cost table" CSV download | PARTIAL | PARTIAL | UNVERIFIED | Column names from memory, not a real file |
 | GCP FOCUS (BigQuery view) | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| FOCUS 1.5, every Cost and Usage column (incl. requester attribution) | TESTED | TESTED | TESTED by invoice ID | `test_a_full_15_delivery_reconciles` compares USD 11.50 across usage, an unused commitment with null quantity, and tax |
 | FOCUS 1.0–1.4 normative header sets | TESTED | TESTED | TESTED by period | Separate release review used four provider labels per version. All 20 synthetic ledgers totaled USD 28.73. Vendor-specific deliveries require separate evidence. |
 | OCI FOCUS reports | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 

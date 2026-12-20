@@ -5,6 +5,9 @@ All notable changes are documented here. This project uses semantic versioning; 
 
 ## Unreleased
 
+- FOCUS 1.5 (December 2026): files carrying its new columns (`AllocatedServiceName`, `PrincipalId`,
+  `CredentialId`, `RequesterDetails`) are labeled 1.5 instead of 1.4, and a delivery with every 1.5 column
+  reconciles in CI.
 - Python 3.14 and 3.15 are tested in CI and declared in the package classifiers. CI also runs weekly on
   main, so a new DuckDB release is tested before users hit it.
 
