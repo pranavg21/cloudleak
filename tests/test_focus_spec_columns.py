@@ -107,3 +107,22 @@ def test_redacting_a_full_15_delivery_hides_requester_identity(tmp_path):
     assert "requester_details" not in header  # free-form JSON: dropped
     with Workspace([str(f) for f in out.glob("*.csv")]) as ws:
         assert ws.sources[0].to_dict()["focus_version"] == "1.5"
+
+
+def test_the_generated_focus_sample_meets_the_spec_rules_the_official_validator_failed(tmp_path):
+    # focus-validator 2.3.0 (FOCUS 1.2 model) failed the bundled sample on these MUST rules:
+    # CostAndUsage-D-036-M, CostAndUsage-D-068-M and ConsumedQuantity-C-004-C.
+    import csv
+
+    from cloudleak.fixtures import generate
+
+    generate(tmp_path)
+    for path in tmp_path.rglob("*focus-1.2-*.csv"):
+        with path.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert {"PricingQuantity", "PricingUnit"} <= set(rows[0]), path.name
+        for row in rows:
+            if row["ChargeCategory"] != "Usage" or row["CommitmentDiscountStatus"] == "Unused":
+                assert row["ConsumedQuantity"] == row["ConsumedUnit"] == "", row
+            if row["ChargeCategory"] in ("Usage", "Purchase"):
+                assert row["PricingQuantity"] and row["PricingUnit"], row

@@ -13,6 +13,11 @@ All notable changes are documented here. This project uses semantic versioning; 
   `CredentialId`, `AllocatedResourceId` and `AllocatedResourceName` now receive aliases, `AllocatedTags`
   is handled like `Tags`, and the free-form JSON columns `RequesterDetails`, `AllocatedMethodDetails` and
   `CommitmentProgramEligibilityDetails` are dropped.
+- The bundled FOCUS 1.2 sample (and `cloudleak demo`) is now valid FOCUS. The FinOps Foundation's
+  `focus-validator` failed it on 32 rules: it lacked the mandatory `PricingQuantity` and `PricingUnit`
+  columns and filled `ConsumedQuantity` on purchase and unused-commitment rows, where the spec requires
+  null. CloudLeak's FOCUS tests had therefore never seen a spec-conformant unused commitment row; they
+  now do, with unchanged totals.
 - Python 3.14 and 3.15 are tested in CI and declared in the package classifiers. CI also runs weekly on
   main, so a new DuckDB release is tested before users hit it.
 
