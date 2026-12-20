@@ -5,6 +5,9 @@ All notable changes are documented here. This project uses semantic versioning; 
 
 ## Unreleased
 
+- Python 3.14 and 3.15 are tested in CI and declared in the package classifiers. CI also runs weekly on
+  main, so a new DuckDB release is tested before users hit it.
+
 ## 0.2.0 (2026-12-20)
 
 ### Upgrade notes

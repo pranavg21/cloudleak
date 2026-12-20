@@ -79,3 +79,30 @@ def test_dependabot_updates_the_pinned_base_image():
 def test_release_candidates_are_github_prereleases():
     release = jobs("release.yml")["github-release"]
     assert re.search(r"^ +prerelease: \$\{\{ contains\(github\.ref_name, 'rc'\) \}\}$", release, re.MULTILINE)
+
+
+def ci_pythons() -> set[str]:
+    """Python versions the CI test matrix runs, across its base list and include entries."""
+    test = jobs("ci.yml")["test"]
+    listed = re.search(r'^        python: \[([^\]]*)\]', test, re.MULTILINE)
+    versions = set(re.findall(r'"(3\.\d+)"', listed.group(1))) if listed else set()
+    return versions | set(re.findall(r'^ +python: "(3\.\d+)"$', test, re.MULTILINE))
+
+
+def test_ci_tests_the_python_the_container_ships():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    shipped = set(re.findall(r"^FROM python:(3\.\d+)", dockerfile, re.MULTILINE))
+    assert shipped and shipped <= ci_pythons(), (shipped, ci_pythons())
+
+
+def test_ci_tests_every_python_the_package_declares():
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    declared = set(re.findall(r'"Programming Language :: Python :: (3\.\d+)"', pyproject))
+    assert declared == ci_pythons()
+
+
+def test_ci_runs_on_a_weekly_schedule():
+    # The dependency ranges are open (duckdb>=1.3,<3), so a new upstream release reaches users without any
+    # commit here. A scheduled run on main sees it within a week.
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    assert re.search(r"^  schedule:\n    - cron: \"[\d*]+ [\d*]+ \* \* [0-6]\"(?: +#.*)?$", ci, re.MULTILINE)
