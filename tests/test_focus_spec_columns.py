@@ -126,3 +126,22 @@ def test_the_generated_focus_sample_meets_the_spec_rules_the_official_validator_
                 assert row["ConsumedQuantity"] == row["ConsumedUnit"] == "", row
             if row["ChargeCategory"] in ("Usage", "Purchase"):
                 assert row["PricingQuantity"] and row["PricingUnit"], row
+
+
+def test_redacting_a_15_delivery_priced_in_a_consumption_currency(tmp_path):
+    # FOCUS 1.5: PricingCurrency may be a provider unit such as platform credits, never an ISO 4217 code.
+    from cloudleak.redact import redact
+    from tests.conftest import write_csv
+
+    rows = full_15_rows()
+    rows[0] |= {"PricingCurrency": "Credits", "PricingCurrencyEffectiveCost": "250",
+                "RequesterDetails": '[{"Type":"Principal","DisplayName":"Alice","Email":"alice@corp.example"}]'}
+    for row in rows[1:]:
+        row["PricingCurrency"] = "USD"
+    p = write_csv(tmp_path / "in" / "focus15.csv", list(rows[0]), rows)
+    out = tmp_path / "out"
+    redact([str(p)], str(out), key_file=str(tmp_path / "k"))
+    text = "".join(f.read_text() for f in out.glob("*.csv"))
+    assert "Credits" not in text and "alice@corp.example" not in text
+    assert ",USD," in text  # national currency codes keep their accounting meaning
+
