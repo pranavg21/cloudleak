@@ -58,6 +58,30 @@ def score(cols: Columns) -> float:
     return 0.9 + hits / 100 if "billed_cost" in cols.by_norm and hits >= 3 else 0.0
 
 
+# FOCUS datasets other than Cost and Usage. CloudLeak does not read them; it names them so a user who
+# exported the wrong dataset learns which one to supply instead of seeing "unrecognized".
+COMPANION_DATASETS: list[tuple[str, tuple[str, ...]]] = [
+    ("SKU Price", ("sku_price_effective_start", "sku_price_eligibility", "unit_price_type", "quantity_tier_minimum")),
+    ("Contract Commitment", ("contract_commitment_id", "contract_commitment_cost", "contract_commitment_type")),
+    ("Invoice Detail", ("invoice_detail_grain", "invoice_issue_status", "invoice_detail_description")),
+]
+
+
+def companion_dataset(cols: Columns) -> str | None:
+    """The FOCUS companion dataset these columns belong to, if they are not cost and usage data."""
+    if "billed_cost" in cols.by_norm:
+        return None
+    for name, markers in COMPANION_DATASETS:
+        if any(m in cols.by_norm for m in markers):
+            return name
+    return None
+
+
+def companion_note(columns: list[str]) -> str | None:
+    name = companion_dataset(Columns.from_names(columns))
+    return f"the FOCUS {name} dataset, not cost and usage data" if name else None
+
+
 def detect_version(cols: Columns) -> str:
     for version, markers in VERSION_MARKERS:
         if any(m in cols.by_norm for m in markers):

@@ -16,6 +16,8 @@ All notable changes are documented here. This project uses semantic versioning; 
 - `redact` accepts a FOCUS 1.5 consumption currency (a provider unit such as platform credits) in
   `PricingCurrency`; it stopped with "unreadable structured value in pricing_currency". The unit receives an
   alias, and national currency codes are still published as they are.
+- A FOCUS SKU Price (new in 1.5, preview), Contract Commitment or Invoice Detail file is named as that
+  dataset, with a pointer to the Cost and Usage export, instead of "Unrecognized billing format".
 - The bundled FOCUS 1.2 sample (and `cloudleak demo`) is now valid FOCUS. The FinOps Foundation's
   `focus-validator` failed it on 32 rules: it lacked the mandatory `PricingQuantity` and `PricingUnit`
   columns and filled `ConsumedQuantity` on purchase and unused-commitment rows, where the spec requires

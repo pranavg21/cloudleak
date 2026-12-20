@@ -272,7 +272,11 @@ def run_doctor(ws: Workspace) -> DoctorReport:
 
     # ---- ingestion ---------------------------------------------------------
     for s in ws.sources:
-        if s.mapping is None:
+        if s.mapping is None and (note := focus_adapter.companion_note(s.columns)):
+            add(CheckResult("CL-ING-001", "FAIL", f"This is {note}.", _src_name(s),
+                            "CloudLeak audits the FOCUS Cost and Usage dataset. Export that dataset and supply it "
+                            "instead.", {"columns_sample": s.columns[:12]}))
+        elif s.mapping is None:
             add(CheckResult("CL-ING-001", "FAIL", f"Unrecognized billing format ({len(s.columns)} columns).",
                             _src_name(s),
                             "Supply a native AWS CUR, Azure cost export, GCP billing export or FOCUS file. If this "
