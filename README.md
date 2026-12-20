@@ -55,7 +55,7 @@ cloudleak --version
 
 **Upgrading from 0.1.0:** 0.2.0 fixes a `reconcile` result that could report a finalized match while a
 partition listed in the manifest was missing (it now exits 2). Run `pipx upgrade cloudleak-cli`, then read
-the [upgrade notes](CHANGELOG.md#020-2026-12-17): some exit codes and report columns changed.
+the [upgrade notes](CHANGELOG.md#020-2026-12-20): some exit codes and report columns changed.
 
 The PyPI project named `cloudleak` (without `-cli`) is an unrelated package. Releases are published only by
 this repository's release workflow through PyPI trusted publishing, with build provenance you can verify
