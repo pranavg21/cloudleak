@@ -3,7 +3,7 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
-## 0.2.0 (2026-12-19)
+## 0.2.0 (2026-12-20)
 
 ### Upgrade notes
 
