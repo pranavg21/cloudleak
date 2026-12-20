@@ -34,6 +34,7 @@ reason [schema quirk reports](https://github.com/pranavg21/cloudleak/issues/new?
 | GCP 2026 spend-based CUD change (`consumption_model`) | TESTED (detected) | PARTIAL | PARTIAL | Mixed shapes flagged (CL-DQ-007); net-cost semantics after the change not confirmed against Google's documentation |
 | GCP console "Cost table" CSV download | PARTIAL | PARTIAL | UNVERIFIED | Column names from memory, not a real file |
 | GCP FOCUS (BigQuery view) | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| CloudLeak's synthetic FOCUS 1.2 sample (tests and `cloudleak demo`) | conformance checked | n/a | n/a | CI job `focus-conformance` runs the FinOps Foundation's `focus-validator` 2.3.0: 175 rules evaluated, 2 failures, both validator defects documented in `scripts/check_focus_conformance.py` |
 | FOCUS 1.5, every Cost and Usage column (incl. requester attribution) | TESTED | TESTED | TESTED by invoice ID | `test_a_full_15_delivery_reconciles` compares USD 11.50 across usage, an unused commitment with null quantity, and tax |
 | FOCUS 1.0–1.4 normative header sets | TESTED | TESTED | TESTED by period | Separate release review used four provider labels per version. All 20 synthetic ledgers totaled USD 28.73. Vendor-specific deliveries require separate evidence. |
 | OCI FOCUS reports | UNVERIFIED | UNVERIFIED | UNVERIFIED | |

@@ -17,7 +17,8 @@ All notable changes are documented here. This project uses semantic versioning; 
   `focus-validator` failed it on 32 rules: it lacked the mandatory `PricingQuantity` and `PricingUnit`
   columns and filled `ConsumedQuantity` on purchase and unused-commitment rows, where the spec requires
   null. CloudLeak's FOCUS tests had therefore never seen a spec-conformant unused commitment row; they
-  now do, with unchanged totals.
+  now do, with unchanged totals. A CI job now runs `focus-validator` on the generated sample, so it
+  cannot drift out of the spec again.
 - Python 3.14 and 3.15 are tested in CI and declared in the package classifiers. CI also runs weekly on
   main, so a new DuckDB release is tested before users hit it.
 
