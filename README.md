@@ -195,7 +195,9 @@ Floating-point usage quantities alone do not block redaction.
 The explicit column registry keeps numeric amounts and quantities, dates, recognized currency codes and
 billing categories. Structured GCP credits retain each amount. Every FOCUS 1.0–1.5 Cost and Usage column
 has a rule: FOCUS 1.5 `PrincipalId` and `CredentialId` receive aliases, and the free-form JSON columns
-`RequesterDetails`, `AllocatedMethodDetails` and `CommitmentProgramEligibilityDetails` are dropped.
+`RequesterDetails`, `AllocatedMethodDetails` and `CommitmentProgramEligibilityDetails` are dropped. A
+FOCUS 1.5 consumption currency in `PricingCurrency`, such as platform credits, receives an alias; national
+currency codes are kept.
 Unknown columns stop publication unless you choose `--drop-unclassified`. Diagnostics and the dropped-column inventory use column positions.
 
 Before publication, CloudLeak reads the completed bundle and checks its member names, headers, data

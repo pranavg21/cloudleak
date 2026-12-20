@@ -31,6 +31,7 @@ from cloudleak.errors import InputError
 from cloudleak.money import SQL_MONEY
 from cloudleak.providers import ADAPTERS, detect
 from cloudleak.providers import azure as azure_adapter
+from cloudleak.providers import focus as focus_adapter
 from cloudleak.providers import gcp as gcp_adapter
 from cloudleak.providers.base import CANONICAL_TYPES, Columns, Mapping, norm, quote_ident, sql_str
 from cloudleak.sources import Discovery, SourceFile, discover, file_fingerprint
@@ -325,7 +326,9 @@ class Workspace:
         self._require_unchanged_inputs()
         unknown = [s for s in self.sources if s.mapping is None]
         if unknown and not allow_unknown:
-            names = ", ".join(s.file.display_name for s in unknown)
+            names = ", ".join(
+                s.file.display_name + (f" ({note})" if (note := focus_adapter.companion_note(s.columns)) else "")
+                for s in unknown)
             raise InputError(
                 f"could not recognize the billing format of: {names}",
                 hint="Run `cloudleak doctor` for details. Supported: AWS CUR (legacy and 2.0), "

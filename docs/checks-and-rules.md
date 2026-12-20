@@ -4,7 +4,7 @@ Generated from `cloudleak checks`. IDs are stable and never reused, so CI can ga
 
 | ID | Category | Check | What it means |
 | --- | --- | --- | --- |
-| `CL-ING-001` | ingestion | Billing format recognized | Each file is identified as AWS CUR (legacy or 2.0), Azure cost export, GCP billing export or FOCUS. |
+| `CL-ING-001` | ingestion | Billing format recognized | Each file is identified as AWS CUR (legacy or 2.0), Azure cost export, GCP billing export or FOCUS. A FOCUS SKU Price, Contract Commitment or Invoice Detail file fails with that dataset's name. |
 | `CL-ING-002` | ingestion | No file supplied twice | Byte-identical files (same SHA-256) would double count every row. |
 | `CL-ING-003` | ingestion | Manifest completeness | Every data file a provider manifest lists is present, and no unlisted file sits beside it. Without a manifest, completeness is unverified (WARN), whatever the finality. |
 | `CL-ING-004` | ingestion | Manifest row counts | Row counts declared by an Azure export manifest match the rows read. |

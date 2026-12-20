@@ -77,7 +77,7 @@ DATES = {
     "identity_time_interval", "invoice_month", "invoice_issue_date", "usage_start_date", "usage_end_date",
 }
 CURRENCIES = {
-    "billing_currency", "billing_currency_code", "currency", "pricing_currency", "line_item_currency_code",
+    "billing_currency", "billing_currency_code", "currency", "line_item_currency_code",
     "bill_billing_currency", "invoice_currency", "pricing_currency_code",
 }
 # ISO currency codes used by billing exporters. Unknown codes are rejected, since changing
@@ -115,6 +115,9 @@ PROVIDERS = {"aws", "amazon web services", "amazon web services, inc.", "google"
 for _column in ("provider_name", "publisher_name", "service_provider_name", "host_provider_name",
                 "invoice_issuer_name"):
     PUBLIC[_column] = PROVIDERS
+# FOCUS 1.5 lets PricingCurrency hold a consumption currency, a provider unit such as platform credits that
+# must not use an ISO 4217 code. National codes are published; any other unit receives an alias.
+PUBLIC["pricing_currency"] = {code.lower() for code in CODES}
 
 PRIVATE = {
     "identity_line_item_id", "bill_payer_account_id", "bill_payer_account_name", "bill_invoice_id",
