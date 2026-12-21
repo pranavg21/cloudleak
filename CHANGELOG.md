@@ -3,9 +3,13 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
-## 0.3.0 (2026-12-28)
+## 0.3.0 (2026-12-21)
 
-FOCUS 1.5 support, and FOCUS test data checked by the FinOps Foundation's own validator.
+FOCUS 1.5 support, and FOCUS test data checked by the FinOps Foundation's own validator. 0.3.0rc1
+preceded this release.
+
+0.1.0 is yanked on PyPI: its `reconcile` can report a finalized match while a manifest partition is
+missing, which 0.2.0 fixed. Exact pins (`==0.1.0`) still install it.
 
 ### Upgrade notes
 
