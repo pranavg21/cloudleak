@@ -3,7 +3,24 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
-## Unreleased
+## 0.3.0 (2026-12-28)
+
+FOCUS 1.5 support, and FOCUS test data checked by the FinOps Foundation's own validator.
+
+### Upgrade notes
+
+These changes can alter an exit code or a parsed output for existing users:
+
+- A FOCUS file carrying a 1.5 column reports `focus_version` `1.5` and dataset `focus_1_5` where 0.2.0
+  reported `1.4` and `focus_1_4`.
+- `redact` exits 0 instead of 2 on FOCUS exports with the twelve newly registered columns or a consumption
+  currency in `PricingCurrency`. Bundles now contain aliased `principal_id`, `credential_id`,
+  `allocated_resource_id`, `allocated_resource_name` and `pricing_currency` values; `requester_details`,
+  `allocated_method_details` and `commitment_program_eligibility_details` are dropped.
+- `doctor` CL-ING-001 for a FOCUS SKU Price, Contract Commitment or Invoice Detail file reads "This is the
+  FOCUS … dataset, not cost and usage data." The status (FAIL) and exit code are unchanged.
+
+### Changes
 
 - FOCUS 1.5 (December 2026): files carrying its new columns (`AllocatedServiceName`, `PrincipalId`,
   `CredentialId`, `RequesterDetails`) are labeled 1.5 instead of 1.4, and a delivery with every 1.5 column
