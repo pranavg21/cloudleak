@@ -212,7 +212,7 @@ Pseudonymized labels can limit analyses that depend on service names, regions, S
 ## Use in CI
 
 ```yaml
-- uses: pranavg21/cloudleak@v0.2.0  # a release tag; pin its commit SHA for an immutable reference
+- uses: pranavg21/cloudleak@v0.3.0rc1  # a release tag; pin its commit SHA for an immutable reference
   with:
     path: exports/
     fail-on: fail
@@ -276,7 +276,7 @@ or done well by others (OpenCost, Infracost, OpenOps, focus_validator, native cl
 
 ## Project status
 
-`0.2.0`, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
+`0.3.0rc1`, the release candidate for 0.3.0, beta. The command surface and the `cloudleak.finding.v1` / `cloudleak.report.v1` schemas are
 intended to stay stable; breaking changes will bump the schema version. The earlier Next.js / FastAPI
 prototype was retired in favor of this CLI; it is preserved in git history at commit `489fbff`.
 
