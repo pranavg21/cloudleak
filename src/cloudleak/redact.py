@@ -24,7 +24,7 @@ from pathlib import Path
 from cloudleak._version import __version__
 from cloudleak.engine import Workspace
 from cloudleak.errors import InputError, RedactionLeakError
-from cloudleak.providers.base import norm, quote_ident
+from cloudleak.providers.base import ALIAS_PATTERN, norm, quote_ident
 from cloudleak.render.escape import json_dumps
 
 # ---------------------------------------------------------------- patterns
@@ -37,8 +37,8 @@ PATTERNS: dict[str, re.Pattern] = {
                        r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?![0-9]|\.[0-9])"),
     "aws_account": re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9])"),
 }
-ALIAS_RE = re.compile(r"^[a-z]{2,6}-[a-z2-7]{16}$")
-ALIAS_TOKEN_RE = re.compile(r"\b[a-z]{2,6}-[a-z2-7]{16}\b")
+ALIAS_RE = re.compile(rf"^{ALIAS_PATTERN}$")
+ALIAS_TOKEN_RE = re.compile(rf"\b{ALIAS_PATTERN}\b")
 NUMERIC_RE = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
 
 # ---------------------------------------------------------------- registry

@@ -161,3 +161,18 @@ def test_focus_companion_datasets_are_named_not_just_unrecognized(tmp_path, caps
     assert f"FOCUS {dataset} dataset" in capsys.readouterr().out
     assert main(["reconcile", str(p), "--invoice-id", "I", "--total", "1", "--currency", "USD"]) == 2
     assert f"FOCUS {dataset} dataset" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alias", ["text-xaclhgcpfx2ocl5f", "text-googleaaaaaaaaaa", "text-aazureaaaaaaaaaa"])
+def test_a_redacted_provider_name_is_never_taken_for_a_cloud(tmp_path, alias):
+    # redact replaces an unrecognized ProviderName with a keyed alias; a random alias can contain "gcp",
+    # "google" or "azure", which must not move that provider's spend under GCP or Azure.
+    from cloudleak.engine import Workspace
+    from tests.conftest import write_csv
+
+    rows = full_15_rows()
+    for row in rows:
+        row["ServiceProviderName"] = row["HostProviderName"] = row["InvoiceIssuerName"] = alias
+    p = write_csv(tmp_path / "focus15.csv", list(rows[0]), rows)
+    with Workspace([p]) as ws:
+        assert {r[0] for r in ws.con.execute("SELECT DISTINCT provider FROM valid").fetchall()} == {alias}

@@ -22,6 +22,10 @@ _CAMEL_2 = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
 _NON_ALNUM = re.compile(r"[^0-9a-zA-Z]+")
 
 
+# A keyed alias written by `cloudleak redact`: a kind prefix and 16 base32 characters of an HMAC.
+ALIAS_PATTERN = r"[a-z]{2,6}-[a-z2-7]{16}"
+
+
 @lru_cache(maxsize=65536)
 def norm(name: str) -> str:
     """Normalize a column name across vendor spellings.
