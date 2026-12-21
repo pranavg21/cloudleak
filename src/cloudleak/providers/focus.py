@@ -12,7 +12,7 @@ the newest version whose distinguishing columns it carries.
 from __future__ import annotations
 
 from cloudleak.errors import InputError
-from cloudleak.providers.base import Columns, Mapping, _usage_pair, month_start
+from cloudleak.providers.base import ALIAS_PATTERN, Columns, Mapping, _usage_pair, month_start
 
 # Columns whose presence distinguishes a FOCUS version (normalized names).
 VERSION_MARKERS: list[tuple[str, tuple[str, ...]]] = [
@@ -92,7 +92,10 @@ def detect_version(cols: Columns) -> str:
 def provider_sql(cols: Columns) -> str:
     name = cols.text("service_provider_name", "provider_name")
     return (
-        f"CASE WHEN lower({name}) LIKE '%amazon%' OR lower({name}) LIKE 'aws%' THEN 'aws' "
+        # A redacted provider name is a random alias that can contain "gcp", "google" or "azure"; it names
+        # a provider, never one of these clouds.
+        f"CASE WHEN regexp_full_match({name}, '{ALIAS_PATTERN}') THEN {name} "
+        f"WHEN lower({name}) LIKE '%amazon%' OR lower({name}) LIKE 'aws%' THEN 'aws' "
         f"WHEN lower({name}) LIKE '%microsoft%' OR lower({name}) LIKE '%azure%' THEN 'azure' "
         f"WHEN lower({name}) LIKE '%google%' OR lower({name}) LIKE '%gcp%' THEN 'gcp' "
         f"WHEN {name} IS NULL THEN 'focus' ELSE lower({name}) END"
