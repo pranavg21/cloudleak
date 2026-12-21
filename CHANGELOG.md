@@ -3,6 +3,8 @@
 All notable changes are documented here. This project uses semantic versioning; the
 `cloudleak.finding.v1` and `cloudleak.report.v1` schemas change version on any breaking change.
 
+## Unreleased
+
 ## 0.3.0 (2026-12-21)
 
 FOCUS 1.5 support, and FOCUS test data checked by the FinOps Foundation's own validator. 0.3.0rc1
