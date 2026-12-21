@@ -22,6 +22,10 @@ These changes can alter an exit code or a parsed output for existing users:
 
 ### Changes
 
+- A redacted FOCUS bundle could attribute a provider's spend to GCP or Azure. `redact` replaces an
+  unrecognized provider name with a keyed alias, and provider detection matched substrings such as `gcp`,
+  `google` and `azure`, which a random alias can contain (about one key in 140 for the bundled sample).
+  Alias-shaped provider names are now never taken for a cloud.
 - FOCUS 1.5 (December 2026): files carrying its new columns (`AllocatedServiceName`, `PrincipalId`,
   `CredentialId`, `RequesterDetails`) are labeled 1.5 instead of 1.4, and a delivery with every 1.5 column
   reconciles in CI.
