@@ -44,6 +44,14 @@ def test_demo_end_to_end(tmp_path, capsys, monkeypatch):
     assert accepted["difference"] == "-0.0033799989"
     assert accepted["arithmetic_comparison"] == "within_tolerance"
 
+def test_demo_closing_hint_has_no_escaped_newline(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["demo"]) == 0
+    err = capsys.readouterr().err
+    assert "\\x0a" not in err
+    assert "\nOpen cloudleak-demo" in err
+
+
 
 @pytest.mark.parametrize("existing", [False, True])
 def test_demo_audit_failure_leaves_destination_untouched(tmp_path, existing):

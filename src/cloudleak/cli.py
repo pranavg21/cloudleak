@@ -356,7 +356,8 @@ def cmd_demo(args) -> int:
             summary = audit_text(report) if args.format == "text" else _render(args.format, report)
     _say(args, f"wrote synthetic exports to {target}/m1 and {target}/m2 and invoices to {target}/invoices.csv")
     sys.stdout.write(summary)
-    _say(args, f"\nOpen {target / 'report.html'} for the audit or {target / 'README.md'} for the invoice comparison.")
+    _say(args, "")
+    _say(args, f"Open {target / 'report.html'} for the audit or {target / 'README.md'} for the invoice comparison.")
     return EXIT_OK
 
 

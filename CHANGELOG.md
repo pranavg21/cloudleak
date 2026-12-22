@@ -5,6 +5,10 @@ All notable changes are documented here. This project uses semantic versioning; 
 
 ## Unreleased
 
+### Changes
+
+- `cloudleak demo` ended with a literal `\x0a` before its closing hint instead of a blank line.
+
 ## 0.3.0 (2026-12-21)
 
 FOCUS 1.5 support, and FOCUS test data checked by the FinOps Foundation's own validator. 0.3.0rc1
