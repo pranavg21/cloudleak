@@ -4,7 +4,7 @@
 # exact wheel it published to PyPI, after verifying its build-provenance attestation. To build locally:
 #   python -m pip install build && python -m build --wheel && docker build -t cloudleak .
 # The base image is pinned by digest (python:3.15.3-slim); Dependabot proposes updates.
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 LABEL org.opencontainers.image.title="cloudleak" \
       org.opencontainers.image.description="Offline audit for AWS, Azure, GCP and FOCUS billing exports" \
       org.opencontainers.image.licenses="Apache-2.0" \
